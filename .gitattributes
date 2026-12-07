@@ -9,3 +9,4 @@ extra/**/*.b linguist-language=Basic
 **/*.inl linguist-language=C
 tools/nob.h linguist-detectable=false
 usr/man/**/* linguist-language=Troff
+**/*.inc linguist-language=C
