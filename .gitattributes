@@ -1,4 +1,5 @@
 * text=auto
+examples/cal.c linguist-detectable=false
 tables/**/*.s linguist-detectable=false
 orig/**/* linguist-detectable=false
 tests/**/expected/**/* linguist-detectable=false
