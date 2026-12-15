@@ -315,23 +315,45 @@ Like any other executable file format, do not trust unknown PDP-11 a.out executa
 >
 >If you experience issues with original V4 binaries, file an issue, and a patch for emulator (or a symbol hook) will be looked into!
 
-```bash
-$ /opt/v4/sys/bin/sh
-% ls /
-bin
-dev
-etc
-home # Host /home
-host # Host /
-lib
-mnt
-tmp
-unix
-usr
-% echo hello world > file.txt
-% cat file.txt | /host/usr/bin/grep hello
-hello world
-```
+- Linux
+
+  ```bash
+  $ /var/run/v4/bin/sh
+  % ls /
+  bin
+  dev
+  etc
+  home # Host /home
+  host # Host /
+  lib
+  mnt
+  tmp
+  unix
+  usr
+  % echo hello world > file.txt
+  % cat file.txt | /host/usr/bin/grep hello
+  hello world
+  ```
+
+- Windows
+
+  <details>
+  <summary>V4 Image Mirrors</summary>
+  <b>STOCK:</b>
+  <pre><code>https://danielm.pages.dev/useful/unix_v4.tar.xz
+  https://dmcguire.pages.dev/useful/unix_v4.tar.xz</code></pre>
+  <b>STOCK:</b>
+  <pre><code>https://danielm.pages.dev/useful/unix_v4_debug.tar.xz
+  https://dmcguire.pages.dev/useful/unix_v4_debug.tar.xz</code></pre>
+
+  You can use a tool like <a href="https://7-zip.org/download.html">7-Zip</a> to extract these archives.
+
+  <sub>Contact me <a href="mailto:danielmcguire2023@gmail.com">here</a> to host additional mirrors.</sub>
+  </details>
+
+  ```batch
+  ./v4win -r <path-to-extracted-v4-image-folder> --here /bin/sh
+  ```
 
 ## G. Disassembler
 
