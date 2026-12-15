@@ -2,14 +2,12 @@
 
 #include <stdarg.h>
 #include <string.h>
-#include <fcntl.h>
-#include <unistd.h>
-
 
 #define MAXDEPTH 8192
 
 int trace_multi;
 static int trace_fd = 2;
+static char trace_file[1024];
 static char note_buf[256];
 
 static uint16_t call_slot[MAXDEPTH];
@@ -17,13 +15,28 @@ static int call_depth;
 
 void trace_open(const char *path)
 {
-	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND, 0644);
+	int fd = v4_trace_open(path, 1);
 
 	if (fd < 0) {
-		perror("v4linux: trace file");
+		perror(V4_PROG ": trace file");
 		return;
 	}
 	trace_fd = fd;
+	snprintf(trace_file, sizeof trace_file, "%s", path);
+}
+
+void trace_reopen_append(const char *path)
+{
+	int fd;
+
+	snprintf(trace_file, sizeof trace_file, "%s", path);
+	fd = v4_trace_open(trace_file, 0);
+	if (fd >= 0) trace_fd = fd;
+}
+
+const char *trace_path(void)
+{
+	return trace_file;
 }
 
 void tr_line(const char *fmt, ...)
@@ -38,7 +51,7 @@ void tr_line(const char *fmt, ...)
 	va_end(ap);
 	if (n > (int)sizeof buf - 2) n = sizeof buf - 2;
 	buf[n++] = '\n';
-	if (write(trace_fd, buf, n) < 0) { }
+	v4_trace_write(trace_fd, buf, n);
 }
 
 void tnote(const char *fmt, ...)

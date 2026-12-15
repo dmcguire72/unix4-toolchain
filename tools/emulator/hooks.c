@@ -26,17 +26,10 @@ static uint16_t find_xtime(uint16_t pc, uint16_t cbuf_addr)
 static void set_tzname(void)
 {
 	uint16_t tz, p;
-	time_t now = time(NULL);
-	struct tm tm;
 	char nm[8];
 	int i;
-	if (!sym_lookup("tzname", &tz) || !localtime_r(&now, &tm))
+	if (!sym_lookup("tzname", &tz) || v4_tzabbr(time(NULL), nm, sizeof nm) < 0)
 		return;
-	if (strlen(tm.tm_zone) <= 3)
-		snprintf(nm, sizeof nm, "%s", tm.tm_zone);
-	else
-		snprintf(nm, sizeof nm, "%c%02d", tm.tm_gmtoff < 0 ? '-' : '+',
-		    (int)(labs(tm.tm_gmtoff) / 3600 % 100));
 	for (i = 0; i < 2; i++) {
 		p = rdw(tz + 2 * i);
 		if (p < 0400 || p > 0177770)
@@ -85,7 +78,7 @@ static void do_gmtime(uint16_t ret)
 		a_xtime = R[0];
 	}
 
-	if (!gmtime_r(&real, &tm))
+	if (!v4_gmtime_r(&real, &tm))
 		return;
 
 	wrw(a_xtime + 0, tm.tm_sec);

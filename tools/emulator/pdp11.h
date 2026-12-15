@@ -2,16 +2,28 @@
 #define PDP11_H
 
 #include <stdint.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <setjmp.h>
-#include <signal.h>
 
 #include "numbers.h"
+#include "host.h"
+#include "v4platform.h"	/* linux/ or win32/, chosen by the include path */
 
+#if defined(__GNUC__) || defined(__clang__)
 #define LIKELY(x)   __builtin_expect(!!(x), 1)
 #define UNLIKELY(x) __builtin_expect(!!(x), 0)
+#define V4_NORETURN __attribute__((noreturn))
+#define V4_PRINTF(a, b) __attribute__((format(printf, a, b)))
+#else
+#define LIKELY(x)   (x)
+#define UNLIKELY(x) (x)
+#define V4_NORETURN __declspec(noreturn)
+#define V4_PRINTF(a, b)
+#define __attribute__(x)
+#endif
 
-void die(const char *m, ...) __attribute__((noreturn));
+V4_NORETURN void die(const char *m, ...);
 
 #pragma region CPU
 
@@ -68,18 +80,16 @@ extern int fpN, fpZ, fpV, fpC;
 #pragma region SIGNALS
 
 extern jmp_buf trap_jb;
-extern volatile sig_atomic_t sig_pending;
+extern volatile v4_sigflag_t sig_pending;
 extern int is_child;
 extern uint16_t sigtab[64];
 
-void trap_sig(int gsig) __attribute__((noreturn));
+V4_NORETURN void trap_sig(int gsig);
 void check_signals(void);
 void signals_init(void);
 void sig_set(int gsig, uint16_t handler);
 void exec_reset_signals(void);
-int  guest_to_host_sig(int g);
-int  host_to_guest_sig(int h);
-void die_by_sig(int gsig) __attribute__((noreturn));
+V4_NORETURN void die_by_sig(int gsig);
 void tty_restore(void);
 
 #pragma endregion
@@ -92,7 +102,7 @@ extern uint32_t stack_lo;
 void mem_reset(uint32_t image_end);
 void mem_set_brk(uint32_t end);
 void mem_fault(uint16_t a);
-void bus_fault(uint16_t a) __attribute__((noreturn));
+V4_NORETURN void bus_fault(uint16_t a);
 
 extern uint16_t inst_pc;
 extern uint16_t fault_addr;
@@ -199,17 +209,13 @@ void fp_reset(void);
 #pragma endregion
 #pragma region KERNEL
 
-extern const char *root;
 extern int stop_at_exec;
 extern int host_enabled;
 extern int load_errno;
-extern int fdtab[16];
 
 void syscalls_init(void);
 void v4sys(int n);
-int  load_image(const char *path, int argc, char **argv);
-int  exec_host_program(const char *path, char **argv);
-void mappath(uint16_t a, char *out);
+int  load_image_fp(FILE *f, const char *path, int argc, char **argv);
 uint16_t cur_gpid(void);
 uint16_t cur_gppid(void);
 long guest_time_shift(void);
@@ -235,7 +241,7 @@ void fmt_arg(char *out, size_t n, uint16_t v);
 void backtrace_walk(void (*emit)(const char *line));
 
 #pragma endregion
-#pragma region V4DUMP
+#pragma region IMAGE
 
 struct image_info {
 	char     *path;
@@ -249,8 +255,6 @@ struct image_info {
 	size_t   argv_len;
 };
 extern struct image_info img;
-
-int  dump_write(int gsig);
 
 #pragma endregion
 #pragma region HOOKS
@@ -274,8 +278,10 @@ extern int crash_trace;
 extern int trace_multi;
 
 void trace_open(const char *path);
-void tr_line(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
-void tnote(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+void trace_reopen_append(const char *path);
+const char *trace_path(void);
+V4_PRINTF(1, 2) void tr_line(const char *fmt, ...);
+V4_PRINTF(1, 2) void tnote(const char *fmt, ...);
 void trace_note_reset(void);
 void trace_cpu(void);
 

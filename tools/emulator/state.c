@@ -3,9 +3,7 @@
 uint8_t mem[V4_MEM_LOGICAL];
 uint16_t R[8];
 int fN, fZ, fV, fC;
-const char *root = "";
 int stop_at_exec;
-int fdtab[16];
 uint16_t sigtab[64];
 int trace;
 int crash_trace;

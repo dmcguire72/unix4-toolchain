@@ -36,15 +36,17 @@ static void echo_cmd(Cmd cmd) {
 
 static const char *cflags[] = {"-std=gnu11", "-O3", "-Wall", "-Wno-unused-result"};
 
+#define EMU "tools/emulator"
+#define EMU_LINUX EMU "/linux"
 static const char *emulator_src[] = {
-    "tools/emulator/main.c",     "tools/emulator/options.c",
-    "tools/emulator/program.c",  "tools/emulator/script.c",
-    "tools/emulator/filesystem.c","tools/emulator/state.c",
-    "tools/emulator/memory.c",   "tools/emulator/loader.c",
-    "tools/emulator/syscalls.c", "tools/emulator/signals.c",
-    "tools/emulator/fpu.c",      "tools/emulator/cpu.c",
-    "tools/emulator/trace.c",    "tools/emulator/symbols.c",
-    "tools/emulator/hooks.c",    "tools/emulator/dump.c"
+    EMU_LINUX"/main.c",     EMU_LINUX"/options.c",
+    EMU_LINUX"/program.c",  EMU_LINUX"/script.c",
+    EMU_LINUX"/filesystem.c", EMU_LINUX"/syscalls.c",
+    EMU_LINUX"/signals.c",  EMU_LINUX"/image.c",
+    EMU_LINUX"/host.c",     EMU_LINUX"/dump.c",
+    EMU"/state.c",   EMU"/memory.c",   EMU"/loader.c",
+    EMU"/fpu.c",     EMU"/cpu.c",      EMU"/trace.c",
+    EMU"/symbols.c", EMU"/hooks.c"
 };
 
 static const char *pass0_src[]  = { C_SRC"/cc0.c", C_SRC"/cc0t.c", C_SRC"/ccrt.c" };
@@ -262,14 +264,14 @@ static bool build_all() {
     
     const char *c_incs[]   = { C_SRC };
     const char *s1_incs[]  = { "src" };
-    const char *emu_incs[] = { "tools/emulator", "tools/common" };
+    const char *emu_incs[] = { EMU, EMU_LINUX, "tools/common" };
 
     if (!compile_group(pass0_src, ARRAY_LEN(pass0_src), OBJ"/c", DEP"/c", c_incs, 1, &pass0_objs)) return false;
     if (!compile_group(pass1_src, ARRAY_LEN(pass1_src), OBJ"/c", DEP"/c", c_incs, 1, &pass1_objs)) return false;
     if (!compile_group(tables_src, ARRAY_LEN(tables_src), OBJ"/bld", DEP"/bld", c_incs, 1, &pass1_objs)) return false;
     if (!compile_group(as_src, ARRAY_LEN(as_src), OBJ"/s1", DEP"/s1", s1_incs, 1, &as_objs)) return false;
     if (!compile_group(as2_src, ARRAY_LEN(as2_src), OBJ"/s1", DEP"/s1", s1_incs, 1, &as2_objs)) return false;
-    if (!compile_group(emulator_src, ARRAY_LEN(emulator_src), OBJ"/emulator", DEP"/emulator", emu_incs, 2, &emulator_objs)) return false;
+    if (!compile_group(emulator_src, ARRAY_LEN(emulator_src), OBJ"/emulator", DEP"/emulator", emu_incs, 3, &emulator_objs)) return false;
 
     const char *no_fmt_trunc[] = { "-Wno-format-truncation" };
     const char *dumpinfo_incs[] = { "tools/common" };
@@ -281,7 +283,7 @@ static bool build_all() {
     if (!compile_direct("tools/v4dis/v4dis.c", BIN"/v4dis", DEP"/bin/v4dis.d", NULL, 0, NULL, 0)) return false;
     if (!compile_direct(S1_SRC"/tp.c", BIN"/tp", DEP"/bin/tp.d", NULL, 0, NULL, 0)) return false;
     if (!compile_direct("tools/dumpinfo/dumpinfo.c", BIN"/dumpinfo", DEP"/bin/dumpinfo.d", NULL, 0, dumpinfo_incs, 1)) return false;
-    if (!compile_direct("tools/emulator/linux/v4linux-dispatch.c", BIN"/v4linux-dispatch", DEP"/bin/v4linux-dispatch.d", NULL, 0, NULL, 0)) return false;
+    if (!compile_direct(EMU_LINUX"/v4linux-dispatch.c", BIN"/v4linux-dispatch", DEP"/bin/v4linux-dispatch.d", NULL, 0, NULL, 0)) return false;
 
     if (!procs_flush(&procs)) return false; 
 

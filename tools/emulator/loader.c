@@ -1,10 +1,8 @@
 #include "pdp11.h"
 
-#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 
 static void record_image(const char *path, uint16_t magic, uint16_t ts,
 			 uint16_t ds, uint16_t bs, size_t dbase, size_t image_end,
@@ -40,29 +38,13 @@ static void record_image(const char *path, uint16_t magic, uint16_t ts,
 	img.argv_len = len;
 }
 
-int load_image(const char *path, int argc, char **argv)
+int load_image_fp(FILE *f, const char *path, int argc, char **argv)
 {
-	FILE *f;
-	struct stat st;
 	uint8_t h[16];
 	int i, nc = 0;
 	uint16_t sp, magic, ts, ds, bs, ap, c;
 	size_t dbase = 0, image_end;
 
-	if (stat(path, &st) < 0) {
-		load_errno = (errno == ENOENT || errno == ENAMETOOLONG) ? V4_ENOENT :
-		             (errno == ENOTDIR) ? V4_ENOTDIR : V4_EACCES;
-		return -1;
-	}
-	if (!S_ISREG(st.st_mode)) {
-		load_errno = V4_EACCES;
-		return -1;
-	}
-	f = fopen(path, "rb");
-	if (!f) {
-		load_errno = V4_EACCES;
-		return -1;
-	}
 	if (fread(h, 1, 16, f) != 16) {
 		fclose(f);
 		load_errno = V4_ENOEXEC;
