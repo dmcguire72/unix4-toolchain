@@ -7,12 +7,16 @@ This projects provides the Unix 4 Toolchain ported to modern GNU/Linux (all but 
 ## Table of contents
 
 - [Building](#building)
+  - [Linux](#linux)
+  - [Windows](#windows)
 - [Installation](#installation)
-  - [Dependencies](#dependencies)
-    - [Minimal](#minimal)
-    - [Full](#full)
-  - [Using the Installer](#using-the-installer)
-  - [Uninstall](#uninstall)
+  - [Linux Installation](#linux-installation)
+    - [Dependencies](#dependencies)
+      - [Minimal](#minimal)
+      - [Full](#full)
+    - [Using the Installer](#using-the-installer)
+    - [Uninstall](#uninstall)
+  - [Windows Installation](#windows-installation)
 - [A. CC](#a-cc)
   - [A. cc11](#a-cc11)
     - [CC Options](#cc-options)
@@ -42,6 +46,8 @@ This projects provides the Unix 4 Toolchain ported to modern GNU/Linux (all but 
 
 ## Building
 
+### Linux
+
 ```bash
 cc build.c -o build 
 # build.c uses github.com/tsoding/nob.h
@@ -51,9 +57,24 @@ cc build.c -o build
 rm build.old
 ```
 
+### Windows
+
+> [!NOTE]
+>
+> only emulator is supported on windows
+
+```batch
+:: msvc
+build-v4win-msvc.bat [clean|debug]
+:: mingw
+make -f Makefile.v4win [clean]
+```
+
 ## Installation
 
-### Dependencies
+### Linux Installation
+
+#### Dependencies
 
 > [!NOTE]
 >
@@ -61,7 +82,7 @@ rm build.old
 >
 > If libraries are not available, the installer selectively shells out to `tar`, `gzip`, and `curl`/`wget` instead of depending on missing libraries.
 
-#### Minimal
+##### Minimal
 
 ```bash
 # fedora
@@ -72,7 +93,7 @@ sudo pacman -S --needed base-devel util-linux kmod curl tar xz gzip
 sudo apt install build-essential util-linux kmod curl tar xz-utils gzip
 ```
 
-#### Full
+##### Full
 
 ```bash
 # fedora
@@ -83,7 +104,7 @@ sudo pacman -S --needed base-devel util-linux kmod tar xz ncurses curl libarchiv
 sudo apt install build-essential util-linux kmod tar xz-utils libncurses-dev libcurl4-openssl-dev libarchive-dev zlib1g-dev
 ```
 
-### Using the Installer
+#### Using the Installer
 
 ```bash
 # build + launch installer
@@ -94,7 +115,7 @@ sudo tmp/v4linux-setup [--help]
 
 https://github.com/user-attachments/assets/9949f3d5-ca4b-4b85-8076-87e012d4fada
 
-### Uninstall
+#### Uninstall
 
 ```bash
 sudo v4-uninstall [--purge-v4] [--purge-bin] [--purge-all]
@@ -119,6 +140,10 @@ lrwxrwxrwx 1 root root -- MMM DD --:-- /usr/bin/v4-ld -> /opt/v4/bin/ld
 lrwxrwxrwx 1 root root -- MMM DD --:-- /usr/bin/v4-strip -> /opt/v4/bin/strip
 lrwxrwxrwx 1 root root -- MMM DD --:-- /usr/bin/v4-uninstall -> /opt/v4/bin/uninstall
 ```
+
+### Windows Installation
+
+Coming Soon!
 
 ## A. CC
 
