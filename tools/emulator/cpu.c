@@ -21,6 +21,25 @@ static inline uint16_t pop(void)
 	return v;
 }
 
+/*
+ * resolves a 6-bit pdp-11 addressing mode to an effective operand location.
+ *
+ * step size `inc` - for auto-increment/decrement modes, `SP` (`R6`) and `PC` (`R7`) adjust 
+ * by 2 bytes (`size < 2`). R0-R5 adjust by `size` (`1` or `2`).
+ * 
+ * `0` - register, returns `REGBIT | reg`.
+ * `1` - register deferred, returns `R[reg]` as a memory address.
+ * `2` - auto-increment / immediate if `reg == 7`, Returns `R[reg]`, then adds `inc` to `R[reg]`.
+ * `3` - auto-increment deferred / absolute if `reg == 7`, reads a 16-bit pointer from R[reg], 
+ *   adds 2 to R[reg], and returns the pointer.
+ * `4` - auto-decrement, subtracts `2` from `R[reg]`, then returns the updated `R[reg]`.
+ * `5` - auto-decrement deferred, subtracts `2` from `R[reg]`, then reads and returns the 16-bit 
+ *   pointer at `R[reg]`.
+ * `6` - index / PC-relative if `reg == 7`, reads the 16-bit offset `x` at `PC`, advances `PC += 2`
+ *   then returns `(uint16_t)(R[reg] + x)`.
+ * `7` - `default`, index deferred / PC-relative deferred, reads `x` at PC, advanced `PC += 2`, and 
+ *   returns the 16-bit pointer stored at `R[reg] + x`.
+ */
 static inline __attribute__((always_inline))
 uint32_t opaddr(int mode, int reg, int size)
 {
@@ -39,6 +58,15 @@ uint32_t opaddr(int mode, int reg, int size)
 	}
 }
 
+/* 
+ * loads a value (8-bit byte or 16-bit word) from an effective address `a` returned by `opaddr`.
+ * 
+ * Register: reads `R[a & 7]`. if `byte` is non-zero, masks it to the low 8 bits `(& 0377)`. 
+ * otherwise returns the full 16 bits.
+ * 
+ * Memory: if byte is non-zero, validates the address and returns `mem[a]`. otherwise reads 
+ * a 16-bit word via `rdw(a)`.
+ */
 static inline __attribute__((always_inline))
 uint16_t ldv(uint32_t a, int byte)
 {
@@ -54,6 +82,15 @@ uint16_t ldv(uint32_t a, int byte)
 	return rdw(a);
 }
 
+/* 
+ * stores a value `v` (8-bit byte or 16-bit word) to an effective address `a` returned by `opaddr`.
+ * 
+ * Register: if `byte` is non-zero, preserves the high 8 bits of `R[a & 7]` (`& 0177400`) and overwrites 
+ * only the low 8 bits (`v && 0377`). otherwise overwrites the entire 16-bit register.
+ * 
+ * Memory: if 'byte' is non-zero, memory is validated, and returns `mem[a]`. otherwise reads a 16-bit
+ * word via `wrw(a, v)`.
+ */
 static inline __attribute__((always_inline))
 void stv(uint32_t a, uint16_t v, int byte)
 {
@@ -68,6 +105,11 @@ void stv(uint32_t a, uint16_t v, int byte)
 	}
 }
 
+
+/* 
+ * executes PDP-11 two-operand instructions, extracting source (`sm`, `sr`) and dest (`dm`, `dr`)
+ * operands from `ir`.
+ */
 static inline __attribute__((always_inline))
 void double_op(uint16_t ir, int opc, int byte)
 {
@@ -151,6 +193,10 @@ void double_op(uint16_t ir, int opc, int byte)
 	}
 }
 
+/*
+ * executes EIS (PDP-11 Extended Instruction Set) instructions using bits 11-9 as the sub-opcode,
+ * `rg` (bits 8-6) as the register, and bits 5-0 as the second operand.
+ */
 static void eis_op(uint16_t ir)
 {
 	int rg = (ir >> 6) & 7, dm = (ir >> 3) & 7, dr = ir & 7;
@@ -265,6 +311,10 @@ static void eis_op(uint16_t ir)
 	trap_sig(V4_SIGINS);
 }
 
+
+/*
+ *  Executes PDP-11 single-operand instructions, dispatched by bits 11-6.
+ */
 static inline __attribute__((always_inline))
 void single_op(uint16_t ir, int byte)
 {
@@ -431,6 +481,9 @@ void single_op(uint16_t ir, int byte)
 	trap_sig(V4_SIGINS);
 }
 
+/*
+ * executes miscellaneous control, jump, return, and byte-swap instructions. 
+ */
 static void misc_op(uint16_t ir)
 {
 	int dm = (ir >> 3) & 7, dr = ir & 7;
@@ -498,7 +551,9 @@ static void misc_op(uint16_t ir)
 	}
 	trap_sig(V4_SIGINS);
 }
-
+/*
+ * executes one complete CPU instruction cycle.
+ */
 static inline __attribute__((always_inline)) void step_one(void)
 {
 	uint16_t ir;
@@ -584,11 +639,17 @@ static inline __attribute__((always_inline)) void step_one(void)
 	single_op(ir, 1);
 }
 
+/*
+ * calls `step_one()`.
+ */
 void step(void)
 {
 	step_one();
 }
 
+/*
+ * calls `step_one()` in an infinite loop.
+ */
 void run_cpu(void)
 {
 	for (;;)
