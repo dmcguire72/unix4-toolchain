@@ -1,9 +1,38 @@
-// usage:
+// usage (linux):
 // $ cc build.c -o build
 // $ ./build [all|strip|clean]...
-
+//
+// usage (windows, emulator only):
+// > gcc build.c -o build.exe          (mingw gcc)
+// > clang build.c -o build.exe        (mingw clang, or msvc clang)
+// > clang-cl build.c
+// > cl build.c
+// > build [all|clean|debug]...
+//
 // this will rebuild itself if the source file is changed 
 // after the first build (given this files name is not changed)
+
+#ifdef _WIN32
+#  if defined(__clang__) && defined(_MSC_VER) && !defined(_ISO_VOLATILE)
+#    define HOST_CC "clang-cl"
+#    define HOST_CC_IS_CL_STYLE
+#  elif defined(__clang__)
+#    define HOST_CC "clang"
+#  elif defined(__GNUC__)
+#    define HOST_CC "gcc"
+#  elif defined(_MSC_VER)
+#    define HOST_CC "cl"
+#    define HOST_CC_IS_CL_STYLE
+#  else
+#    error "unsupported compiler: use gcc, clang, clang-cl or cl"
+#  endif
+#  ifdef HOST_CC_IS_CL_STYLE
+#    define NOB_REBUILD_URSELF(binary_path, source_path) HOST_CC, "/nologo", \
+         nob_temp_sprintf("/Fe:%s", (binary_path)), nob_temp_sprintf("/Fo%s.obj", (binary_path)), source_path
+#  else
+#    define NOB_REBUILD_URSELF(binary_path, source_path) HOST_CC, "-o", binary_path, source_path
+#  endif
+#endif
 
 #define NOB_IMPLEMENTATION
 #define NOB_NO_ECHO
@@ -34,6 +63,254 @@ static void echo_cmd(Cmd cmd) {
 #undef cmd_run
 #define cmd_run(cmd, ...) (echo_cmd(*(cmd)), nob_cmd_run(cmd, ##__VA_ARGS__))
 
+static Procs procs = {0};
+
+static void log_action(const char *action, const char *target) {
+    if (!verbose) printf("  %-7s %s\n", action, target);
+}
+
+static bool make_dir(const char *path) {
+    if (!file_exists(path)) {
+        log_action("MKDIR", path);
+        if (verbose) printf("mkdir %s\n", path);
+        return mkdir_if_not_exists(path);
+    }
+    return true;
+}
+
+#ifdef _WIN32
+
+#define EMU "tools/emulator"
+#define EMU_WIN32 EMU "/win32"
+#define W_OBJ OBJ "/v4win"
+#define W_EXE BIN "/v4win.exe"
+#define W_STAMP W_OBJ "/build.cfg"
+
+static const char *win_src[] = {
+    EMU"/cpu.c",    EMU"/fpu.c",    EMU"/hooks.c",   EMU"/loader.c",
+    EMU"/memory.c", EMU"/state.c",  EMU"/symbols.c", EMU"/trace.c",
+    EMU_WIN32"/host.c",    EMU_WIN32"/image.c",   EMU_WIN32"/filesystem.c",
+    EMU_WIN32"/main.c",    EMU_WIN32"/path.c",    EMU_WIN32"/process.c",
+    EMU_WIN32"/signals.c", EMU_WIN32"/syscalls.c"
+};
+
+typedef struct {
+    const char *cc;
+    bool cl_style;
+    bool msvc_abi;
+    bool debug;
+} Toolchain;
+
+static bool detect_toolchain(Toolchain *tc) {
+    const char *env = getenv("CC");
+    tc->cc = env && *env ? env : HOST_CC;
+
+    const char *slash = strrchr(tc->cc, '\\');
+    const char *name = path_name(slash ? slash + 1 : tc->cc);
+    char *lower = temp_strdup(name);
+    for (char *p = lower; *p; ++p) *p = (char)tolower((unsigned char)*p);
+
+    if (strstr(lower, "clang-cl") || strcmp(lower, "cl") == 0 || strcmp(lower, "cl.exe") == 0) {
+        tc->cl_style = tc->msvc_abi = true;
+        return true;
+    }
+
+    const char *out = TMP "/v4win-target.txt";
+    Cmd cmd = {0};
+    cmd_append(&cmd, tc->cc, "-dumpmachine");
+    if (!cmd_run(&cmd, .stdout_path = out)) {
+        nob_log(NOB_ERROR, "could not run `%s`: is it in PATH?", tc->cc);
+        return false;
+    }
+    String_Builder sb = {0};
+    if (!read_entire_file(out, &sb)) return false;
+    sb_append_null(&sb);
+    tc->msvc_abi = strstr(sb.items, "msvc") != NULL;
+    sb_free(sb);
+    delete_file(out);
+    return true;
+}
+
+static void append_cflags(Cmd *cmd, const Toolchain *tc) {
+    if (tc->cl_style) {
+        cmd_append(cmd, "/nologo", "/W3", "/utf-8");
+        if (tc->debug) cmd_append(cmd, "/Od", "/Z7", "/MTd", "/D_DEBUG");
+        else           cmd_append(cmd, "/O2", "/MT", "/DNDEBUG");
+    } else {
+        cmd_append(cmd, "-Wall", "-Wextra", "-Wno-unused-parameter");
+        if (tc->debug) cmd_append(cmd, "-O0", "-g");
+        else           cmd_append(cmd, "-O2");
+    }
+
+    cmd_append(cmd, "-I" EMU, "-I" EMU_WIN32, "-D_WIN32_WINNT=0x0A00", "-DWINVER=0x0A00");
+    if (tc->msvc_abi) cmd_append(cmd, "-D_CRT_SECURE_NO_WARNINGS", "-D_CRT_NONSTDC_NO_WARNINGS");
+    else              cmd_append(cmd, "-D__USE_MINGW_ANSI_STDIO=1");
+}
+
+static const char *find_windres(const char *cc) {
+    const char *env = getenv("WINDRES");
+    if (env && *env) return env;
+    if (strstr(cc, "clang")) return "llvm-windres";
+    String_View sv = sv_from_cstr(cc);
+    sv_chop_suffix(&sv, sv_from_cstr(".exe"));
+    if (sv_chop_suffix(&sv, sv_from_cstr("-gcc"))) return temp_sprintf(SV_Fmt"-windres", SV_Arg(sv));
+    return "windres";
+}
+
+static bool append_headers(const char *dir, File_Paths *deps) {
+    File_Paths names = {0};
+    if (!read_entire_dir(dir, &names)) return false;
+    for (size_t i = 0; i < names.count; ++i) {
+        if (sv_ends_with_cstr(sv_from_cstr(names.items[i]), ".h")) {
+            da_append(deps, temp_sprintf("%s/%s", dir, names.items[i]));
+        }
+    }
+    da_free(names);
+    return true;
+}
+
+static bool build_v4win(const Toolchain *tc) {
+    const char *dirs[] = { TMP, BIN, OBJ, W_OBJ };
+    for (size_t i = 0; i < ARRAY_LEN(dirs); ++i) {
+        if (!make_dir(dirs[i])) return false;
+    }
+
+    Cmd cfg = {0};
+    cmd_append(&cfg, tc->cc, tc->msvc_abi ? "msvc" : "mingw");
+    append_cflags(&cfg, tc);
+    String_Builder stamp = {0}, old = {0};
+    cmd_render(cfg, &stamp);
+    bool force = !file_exists(W_STAMP) || !read_entire_file(W_STAMP, &old) ||
+                 old.count != stamp.count || memcmp(old.items, stamp.items, stamp.count) != 0;
+    if (force && file_exists(W_STAMP) && !delete_file(W_STAMP)) return false;
+
+    File_Paths headers = {0};
+    if (!append_headers(EMU, &headers) || !append_headers(EMU_WIN32, &headers)) return false;
+
+    File_Paths objs = {0};
+    bool stale[ARRAY_LEN(win_src)];
+    for (size_t i = 0; i < ARRAY_LEN(win_src); ++i) {
+        String_View name = sv_from_cstr(path_name(win_src[i]));
+        sv_chop_suffix(&name, sv_from_cstr(".c"));
+        const char *obj = temp_sprintf(W_OBJ"/"SV_Fmt"%s", SV_Arg(name), tc->cl_style ? ".obj" : ".o");
+        da_append(&objs, obj);
+
+        File_Paths deps = {0};
+        da_append(&deps, win_src[i]);
+        da_append_many(&deps, headers.items, headers.count);
+        int rebuild = force ? 1 : needs_rebuild(obj, deps.items, deps.count);
+        da_free(deps);
+        if (rebuild < 0) return false;
+        stale[i] = rebuild > 0;
+    }
+
+    for (size_t i = 0; i < ARRAY_LEN(win_src); ++i) {
+        if (!stale[i]) continue;
+        const char *src = win_src[i];
+        const char *obj = objs.items[i];
+        log_action("CC", obj);
+        Cmd cmd = {0};
+        cmd_append(&cmd, tc->cc);
+        append_cflags(&cmd, tc);
+        if (tc->cl_style) cmd_append(&cmd, "/c", src, temp_sprintf("/Fo%s", obj));
+        else              cmd_append(&cmd, "-c", src, "-o", obj);
+        if (!cmd_run(&cmd, .async = &procs)) return false;
+    }
+
+    const char *rc = EMU_WIN32 "/v4win.rc";
+    const char *res = tc->msvc_abi ? W_OBJ "/v4win.res" : W_OBJ "/v4win.res.o";
+    int rebuild = force ? 1 : needs_rebuild1(res, rc);
+    if (rebuild < 0) return false;
+    if (rebuild) {
+        log_action("RC", res);
+        Cmd cmd = {0};
+        if (tc->msvc_abi) {
+            const char *env = getenv("RC");
+            cmd_append(&cmd, env && *env ? env : "rc", "/nologo", "/I", EMU_WIN32, "/fo", res, rc);
+        } else {
+            cmd_append(&cmd, find_windres(tc->cc), "-I", EMU_WIN32, rc, "-O", "coff", "-o", res);
+        }
+        if (!cmd_run(&cmd, .async = &procs)) return false;
+    }
+    if (!procs_flush(&procs)) return false;
+    da_append(&objs, res);
+
+    rebuild = force ? 1 : needs_rebuild(W_EXE, objs.items, objs.count);
+    if (rebuild < 0) return false;
+    if (rebuild) {
+        log_action("LD", W_EXE);
+        Cmd cmd = {0};
+        cmd_append(&cmd, tc->cc);
+        if (tc->cl_style) {
+            cmd_append(&cmd, "/nologo", tc->debug ? "/MTd" : "/MT", "/Fe:" W_EXE);
+            da_append_many(&cmd, objs.items, objs.count);
+            cmd_append(&cmd, "/link", "/SUBSYSTEM:CONSOLE");
+            if (tc->debug) cmd_append(&cmd, "/DEBUG");
+            cmd_append(&cmd, "kernel32.lib", "shell32.lib", "advapi32.lib");
+        } else {
+            if (tc->debug) cmd_append(&cmd, "-g");
+            cmd_append(&cmd, "-o", W_EXE);
+            da_append_many(&cmd, objs.items, objs.count);
+            cmd_append(&cmd, "-lshell32", "-ladvapi32");
+        }
+        if (!cmd_run(&cmd, .dont_reset = false)) return false;
+    }
+
+    return write_entire_file(W_STAMP, stamp.items, stamp.count);
+}
+
+static bool clean_v4win(void) {
+    log_action("CLEAN", W_EXE " " W_OBJ);
+    if (file_exists(W_OBJ)) {
+        File_Paths names = {0};
+        if (!read_entire_dir(W_OBJ, &names)) return false;
+        for (size_t i = 0; i < names.count; ++i) {
+            if (strcmp(names.items[i], ".") == 0 || strcmp(names.items[i], "..") == 0) continue;
+            if (!delete_file(temp_sprintf(W_OBJ"/%s", names.items[i]))) return false;
+        }
+        da_free(names);
+        if (!RemoveDirectoryA(W_OBJ)) return false;
+    }
+    const char *outputs[] = { W_EXE, BIN "/v4win.pdb", BIN "/v4win.ilk" };
+    for (size_t i = 0; i < ARRAY_LEN(outputs); ++i) {
+        if (file_exists(outputs[i]) && !delete_file(outputs[i])) return false;
+    }
+    return true;
+}
+
+int main(int argc, char **argv) {
+    GO_REBUILD_URSELF(argc, argv);
+    shift(argv, argc);
+
+    const char *v = getenv("V");
+    verbose = v && strcmp(v, "1") == 0;
+
+    bool do_clean = false, do_all = false;
+    Toolchain tc = {0};
+
+    while (argc > 0) {
+        const char *arg = shift(argv, argc);
+        if (strcmp(arg, "clean") == 0) do_clean = true;
+        else if (strcmp(arg, "all") == 0) do_all = true;
+        else if (strcmp(arg, "debug") == 0) tc.debug = true;
+        else {
+            nob_log(NOB_ERROR, "`%s` is not supported on windows (only: all, clean, debug)", arg);
+            return 1;
+        }
+    }
+
+    if (do_clean) {
+        if (!clean_v4win()) return 1;
+        if (!do_all && !tc.debug) return 0;
+    }
+
+    if (!make_dir(TMP)) return 1;
+    if (!detect_toolchain(&tc)) return 1;
+    return build_v4win(&tc) ? 0 : 1;
+}
+
+#else // !_WIN32
+
 static const char *cflags[] = {"-std=gnu11", "-O3", "-Wall", "-Wno-unused-result"};
 
 #define EMU "tools/emulator"
@@ -55,21 +332,6 @@ static const char *tables_src[] = { BLD"/regtab.c", BLD"/efftab.c", BLD"/cctab.c
 
 static const char *as_src[]  = { S1_SRC"/as1.c", S1_SRC"/astab.c" };
 static const char *as2_src[] = { S1_SRC"/as2.c", S1_SRC"/astab.c" };
-
-static Procs procs = {0};
-
-static void log_action(const char *action, const char *target) {
-    if (!verbose) printf("  %-7s %s\n", action, target);
-}
-
-static bool make_dir(const char *path) {
-    if (!file_exists(path)) {
-        log_action("MKDIR", path);
-        if (verbose) printf("mkdir %s\n", path);
-        return mkdir_if_not_exists(path);
-    }
-    return true;
-}
 
 static int is_not_ws_or_slash(int x) {
     return !isspace(x) && x != '\\';
@@ -299,11 +561,11 @@ static bool build_all() {
 }
 
 const char *check_as_sh =
-    "fail=0; t=$(mktemp -d); "
+    "fail=0; r=$PWD; t=$(mktemp -d); "
     "for f in tests/as/src/*.s; do "
         "n=$(basename $f .s); "
         "rm -rf $t/w; mkdir -p $t/w; cp $f $t/w/in.s; "
-        "(cd $t/w && TMPDIR=$t/w $PWD/"BIN"/as in.s >out.txt 2>&1); "
+        "(cd $t/w && TMPDIR=$t/w \"$r/"BIN"/as\" in.s >out.txt 2>&1); "
         "ok=1; "
         "if [ -f tests/as/expected/$n.out ]; then "
             "cmp -s $t/w/a.out tests/as/expected/$n.out || ok=0; "
@@ -313,10 +575,10 @@ const char *check_as_sh =
     "done; rm -rf $t; exit $fail";
 
 const char *check_cc_sh =
-    "fail=0; t=$(mktemp -d); "
+    "fail=0; r=$PWD; t=$(mktemp -d); "
     "for f in tests/cc/src/*.c; do "
         "n=$(basename $f .c); cp $f $t/$n.c; "
-        "(cd $t && $PWD/"BIN"/cc11 -S $n.c >/dev/null 2>&1); "
+        "(cd $t && \"$r/"BIN"/cc11\" -S $n.c >/dev/null 2>&1); "
         "if cmp -s $t/$n.s tests/cc/expected/$n.s; then "
             "echo \"ok $n\"; "
         "else echo \"FAIL $n\"; fail=1; fi; "
@@ -399,22 +661,22 @@ int main(int argc, char **argv) {
     }
     if (do_check_ld) {
         log_action("TEST", "check-ld");
-        Cmd c = {0}; cmd_append(&c, "sh", "-c", "BIN="BIN" sh tests/ld/run.sh check");
+        Cmd c = {0}; cmd_append(&c, "sh", "-c", "BIN=\"$PWD/"BIN"\" sh tests/ld/run.sh check");
         if (!cmd_run(&c)) return 1;
     }
     if (do_check_ar) {
         log_action("TEST", "check-ar");
-        Cmd c = {0}; cmd_append(&c, "sh", "-c", "BIN="BIN" sh tests/ar/run.sh check");
+        Cmd c = {0}; cmd_append(&c, "sh", "-c", "BIN=\"$PWD/"BIN"\" sh tests/ar/run.sh check");
         if (!cmd_run(&c)) return 1;
     }
     if (do_check_strip) {
         log_action("TEST", "check-strip");
-        Cmd c = {0}; cmd_append(&c, "sh", "-c", "BIN="BIN" sh tests/strip/run.sh check");
+        Cmd c = {0}; cmd_append(&c, "sh", "-c", "BIN=\"$PWD/"BIN"\" sh tests/strip/run.sh check");
         if (!cmd_run(&c)) return 1;
     }
     if (do_check_dump) {
         log_action("TEST", "check-dump");
-        Cmd c = {0}; cmd_append(&c, "sh", "-c", "BIN="BIN" sh tests/dump/run.sh");
+        Cmd c = {0}; cmd_append(&c, "sh", "-c", "BIN=\"$PWD/"BIN"\" sh tests/dump/run.sh");
         if (!cmd_run(&c)) return 1;
     }
     if (do_dis_check) {
@@ -425,3 +687,5 @@ int main(int argc, char **argv) {
 
     return 0;
 }
+
+#endif // _WIN32

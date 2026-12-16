@@ -64,10 +64,12 @@ rm build.old
 > only emulator is supported on windows
 
 ```batch
-:: msvc
-build-v4win-msvc.bat [clean|debug]
-:: mingw
-make -f Makefile.v4win [clean]
+gcc build.c -o build.exe    :: mingw gcc
+clang build.c -o build.exe  :: mingw clang, or msvc/llvm clang
+clang-cl build.c
+cl build.c
+
+build [all|clean|debug]
 ```
 
 ## Installation
