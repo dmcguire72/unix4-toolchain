@@ -346,11 +346,13 @@ The emulator contains a standalone PDP-11 Emulator, supporting the base non hard
   <b>STOCK:</b>
   <pre><code>https://danielm.pages.dev/useful/unix_v4.tar.xz
   https://dmcguire.pages.dev/useful/unix_v4.tar.xz</code></pre>
-  <b>STOCK:</b>
+  <b>*DEBUG:</b>
   <pre><code>https://danielm.pages.dev/useful/unix_v4_debug.tar.xz
   https://dmcguire.pages.dev/useful/unix_v4_debug.tar.xz</code></pre>
 
   You can use a tool like <a href="https://7-zip.org/download.html">7-Zip</a> to extract these archives.
+
+  <sub><sub>*Binaries rebuilt from thier original code without being stripped like the original.</sub></sub>
 
   <sub>Contact me <a href="mailto:danielmcguire2023@gmail.com">here</a> to host additional mirrors.</sub>
   </details>
