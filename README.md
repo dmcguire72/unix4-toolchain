@@ -307,7 +307,11 @@ strip file ...
 
 The userspace emulator translates Unix V4 syscalls to POSIX, and handles host integrations.
 
-Like any other executable file format, do not trust unknown PDP-11 a.out executables or run them on your system. They can exec/fork other non PDP-11 binaries on your system, use file descriptors, and properly inherit root privileges if launched as root or via `sudo`.
+The emulator contains a standalone PDP-11 Emulator, supporting the base non hardware/IO instructions, EIS instructions, and FP-11 Floating Point Unit instructions used in Unix V4 programs. Unlike other PDP-11 emulators, there is no hardware level emulation, thus programs depending on slow clock speeds might break.
+
+> [!WARNING]
+>
+> Like any other executable file format, do not trust unknown PDP-11 a.out executables or run them on your system. They can exec/fork other non PDP-11 binaries on your system, use file descriptors, and properly inherit root privileges if launched as root or via `sudo`, or when ran as "Administrator" on Windows.
 
 ### Using the emulator
 
