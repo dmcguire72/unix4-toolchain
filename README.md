@@ -361,8 +361,23 @@ The emulator contains a standalone PDP-11 Emulator, supporting the base non hard
   </details>
 
   ```batch
-  bin\v4run sys/bin/sh
-  bin\v4win -r <path-to-extracted-v4-image-folder> --here /bin/sh
+  > rem v4run converts path arguments (e.g. C:\myfile.txt, ..\path\file.txt) to proper 
+  > rem root relative paths (e.g. /host/c/myfile.txt, /host/x/source/repos/path/file.txt)
+  > bin\v4run.exe <program> <args>
+  % ls /
+  bin
+  dev
+  etc
+  host
+  lib
+  mnt
+  tmp
+  unix
+  usr
+  % ^C
+  > rem same as:
+  > bin\v4win -r sys --here /bin/sh
+  %
   ```
 
 ## G. Disassembler
