@@ -16,5 +16,8 @@ tools/bin/
 *.cast
 *.gif
 /build
+/build.exe
+/build.exe.old
 /build.old
 build-examples
+*.vsix
