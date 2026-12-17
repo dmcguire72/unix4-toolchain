@@ -40,6 +40,13 @@ static const char *const as_builtin[] = {
 	0
 };
 
+static int printable(unsigned c) {
+	return c >= 0x20 && c < 0x7f;
+}
+static int istextc(unsigned c) {
+	return printable(c) || c == '\n' || c == '\t' || c == '\r';
+}
+
 static unsigned rw(unsigned a) {
 	a &= 0xffff; 
 	return img[a] | img[(a + 1) & 0xffff] << 8; 
@@ -137,7 +144,7 @@ static int load_aout(const char *path)
 		return -1;
 	}
 
-	if (16 + (long)ts + ds > len) {
+	if (16L + (long)ts + (long)ds > len) {
 		fprintf(stderr, "%s: truncated\n", path);
 		return -1; 
 	}
@@ -208,7 +215,7 @@ static const char *const sysname[64] = {
 	"mdate", "stty", "gtty", 0, "nice", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "signal"
 };
 static const uint8_t sysnargs[64] = {
-	0,0,0,2,2,2,0,0,2,2,1,2,1,0,3,2,2,1,2,2,0,3,1,0,0,0,0,0,1,0,1,1,
+	1,0,0,2,2,2,0,0,2,2,1,2,1,0,3,2,2,1,2,2,0,3,1,0,0,0,0,0,1,0,1,1,
 	1,0,0,0,0,1,0,0,0,0,0,1,4,0,0,0,2
 };
 static const uint8_t sysptr[64] = {
@@ -458,8 +465,9 @@ static int implausible(const struct insn *I)
 	return 0;
 }
 
-enum { I_NONE = 0, I_INSN = 1, I_WORD = 2, I_BODY = 3 };
-static uint8_t cov[MEM + 2], ilen[MEM + 2], wfl[MEM + 2];
+enum { I_NONE = 0, I_INSN = 1, I_WORD = 2, I_BODY = 3, I_STR = 4 };
+static uint8_t cov[MEM + 2], wfl[MEM + 2];
+static uint16_t ilen[MEM + 2];
 
 static int decode_ok(unsigned pc, struct insn *I)
 {
@@ -479,6 +487,125 @@ static int static_target(const struct insn *I, unsigned *t)
 		return 1; 
 	}
 	return 0;
+}
+
+static int scans_reg(unsigned ent, int r, int depth)
+{
+	unsigned a = ent;
+	int i;
+
+	for (i = 0; i < 16 && a < ts && !(a & 1); i++) {
+		struct insn I, J;
+		unsigned t;
+
+		if (!decode_ok(a, &I)) return 0;
+		if ((I.ir == (unsigned)(0105710 | r) || I.ir == (unsigned)(0105720 | r) ||
+		    (I.ir & 0177700) == (unsigned)(0112000 | r << 6)) &&
+		    decode_ok(a + I.len, &J) && J.cls == C_BR &&
+		    ((J.ir >> 8) == 2 || (J.ir >> 8) == 3))
+			return 1;
+		if (I.cls == C_JSR && depth && static_target(&I, &t) &&
+		    scans_reg(t, r, depth - 1))
+			return 1;
+		if (I.cls == C_RTS || I.term) return 0;
+		a += I.len;
+	}
+	return 0;
+}
+
+static int never_returns(unsigned a)
+{
+	int i;
+
+	for (i = 0; i < 16 && a < ts && !(a & 1); i++) {
+		struct insn I;
+
+		if (!decode_ok(a, &I) || I.cls == C_RTS) return 0;
+		if (I.term) return 1;
+		a += I.len;
+		if (I.cls == C_SYS) a += 2 * (I.sysn < 49 ? sysnargs[I.sysn] : 0);
+	}
+	return 0;
+}
+
+enum { S_NONE, S_RETURNS, S_NORETURN };
+
+static int takes_string(unsigned ent, int reg)
+{
+	static uint8_t memo[MEM + 2][7];
+	unsigned st[64], seen[256];
+	int nst = 0, nseen = 0, scans = 0, aligns = 0, noret = 0, i, kind;
+
+	if (ent >= ts || (ent & 1) || reg > 6) return 0;
+	if (memo[ent][reg]) return memo[ent][reg] - 1;
+	st[nst++] = ent;
+	while (nst) {
+		unsigned a = st[--nst];
+
+		for (;;) {
+			struct insn I, J;
+			unsigned nxt, t;
+
+			if (a >= ts || (a & 1) || nseen >= 256) break;
+			for (i = 0; i < nseen && seen[i] != a; i++) ;
+			if (i < nseen) break;
+			seen[nseen++] = a;
+			if (!decode_ok(a, &I)) break;
+			nxt = a + I.len;
+
+			if ((((I.ir & 0177770) == 0105720 && (int)(I.ir & 7) == reg) ||
+			    ((I.ir & 0177700) == (unsigned)(0112000 | reg << 6))) &&
+			    decode_ok(nxt, &J) && J.cls == C_BR &&
+			    ((J.ir >> 8) == 2 || (J.ir >> 8) == 3))
+				scans = 1;
+
+			if ((I.ir & 0177770) == (unsigned)(010000 | reg << 6) &&
+			    (I.ir & 7) < 5 && decode_ok(nxt, &J) && J.cls == C_JSR &&
+			    static_target(&J, &t) && scans_reg(t, I.ir & 7, 1) &&
+			    never_returns(nxt + J.len))
+				noret = 1;
+
+			if (I.ir == (unsigned)(042700 | reg) && I.xw[I.sx] == 1)
+				aligns = 1;
+			if (I.cls == C_BR || I.cls == C_SOB) {
+				if (nst < 64) st[nst++] = I.tgt;
+				if (I.term) break;
+			} else if (I.cls == C_JMP) {
+				if (static_target(&I, &t) && nst < 64) st[nst++] = t;
+				break;
+			} else if (I.cls == C_RTS || I.term)
+				break;
+			else if (I.cls == C_SYS)
+				nxt += 2 * (I.sysn < 49 ? sysnargs[I.sysn] : 0);
+			a = nxt;
+		}
+	}
+	kind = scans && aligns ? S_RETURNS : noret ? S_NORETURN : S_NONE;
+	memo[ent][reg] = kind + 1;
+	return kind;
+}
+
+static unsigned str_len(unsigned a)
+{
+	unsigned n = a;
+
+	while (n < ts && img[n]) n++;
+	if (n >= ts) return 0;
+	return ((n + 2) & ~1u) - a;
+}
+
+static unsigned inline_str(unsigned ent, int reg, unsigned a, int *noret)
+{
+	int kind = takes_string(ent, reg);
+	unsigned n = a;
+
+	*noret = kind == S_NORETURN;
+	if (!kind) return 0;
+	if (*noret) {
+		while (n < ts && istextc(img[n])) n++;
+		if (n == a || n >= ts || img[n]) return 0;
+	}
+	return str_len(a);
 }
 
 #define UNKO 0x7fff
@@ -574,6 +701,16 @@ static int callee_args(unsigned ent, int reg, int *ex)
 						st[nst++].a = nxt; 
 					}
 					s.a = I.tgt; continue;
+				}
+				if (I.cls == C_JSR && I.sr != 7 && static_target(&I, &t)) {
+					int noret;
+					unsigned n = inline_str(t, I.sr, nxt, &noret);
+
+					if (n && noret) break;
+					if (n) {
+						s.a = nxt + n;
+						continue;
+					}
 				}
 				if (I.cls == C_JMP && static_target(&I, &t)) {
 					s.a = t; 
@@ -737,7 +874,16 @@ static int walk(unsigned start, int spec, int minins)
 							jcall(t);
 						else jwant(t, 0);
 					}
-					if (I.cls == C_JSR && I.sr != 7 && t < ts) {
+					unsigned n = 0;
+					int noret = 0;
+
+					if (I.cls == C_JSR && I.sr != 7 && t < ts)
+						n = inline_str(t, I.sr, nxt, &noret);
+					if (n) {
+						if (!jadd(nxt, n, I_STR, 0)) bad = 1;
+						nxt += n;
+						if (noret) fall = 0;
+					} else if (I.cls == C_JSR && I.sr != 7 && t < ts) {
 						int ex[6] = { 0 }, nex = callee_args(t, I.sr, ex), i;
 
 						if (nex) {
@@ -883,7 +1029,8 @@ static int scan_body(unsigned ent)
 				fw0[ent] = 1;
 			nxt = a + I.len;
 			if (I.cls == C_JSR && I.sr != 7)
-				while (nxt < ts && cov[nxt] == I_WORD) nxt += 2;
+				while (nxt < ts && (cov[nxt] == I_WORD || cov[nxt] == I_STR))
+					nxt += cov[nxt] == I_STR ? ilen[nxt] : 2;
 			if (I.cls == C_BR || I.cls == C_SOB) {
 				if (nst < 255) st[nst++] = I.tgt;
 				if (I.term) break;
@@ -985,12 +1132,6 @@ static void build_sigs(void)
 enum { K_BR, K_CALL, K_CPTR, K_PCREL, K_SPTR, K_IMM, K_ABS, K_INDEX, K_WORD };
 static int nosym;
 
-static int printable(unsigned c) {
-	return c >= 0x20 && c < 0x7f;
-}
-static int istextc(unsigned c) {
-	return printable(c) || c == '\n' || c == '\t' || c == '\r';
-}
 
 static int isstr_start(unsigned v)
 {
@@ -1377,12 +1518,52 @@ static void emit_gap(unsigned a, unsigned b)
 	}
 }
 
+static void emit_str(unsigned a, unsigned len)
+{
+	unsigned n = 0, k;
+	char *t, *p;
+
+	while (img[a + n] && istextc(img[a + n])) n++;
+
+	if (img[a + n] || (n + 1 < len && img[a + n + 1])) {
+		emit_gap(a, a + len);
+		return;
+	}
+	p = t = malloc(2 * n + 16);
+	*p++ = '<';
+	for (k = 0; k < n; k++) {
+		unsigned c = img[a + k];
+
+		if (c == '\n') { *p++ = '\\'; *p++ = 'n'; }
+		else if (c == '\t') { *p++ = '\\'; *p++ = 't'; }
+		else if (c == '\r') { *p++ = '\\'; *p++ = 'r'; }
+		else if (c == '>' || c == '\\') { *p++ = '\\'; *p++ = c; }
+		else *p++ = c;
+	}
+	strcpy(p, "\\0>; .even");
+	line(t, a, 0);
+	free(t);
+	stat_data += len;
+}
+
 static unsigned nextbound(unsigned a, unsigned to)
 {
 	unsigned x = a + 1;
 
-	while (x < to && cov[x] != I_INSN && cov[x] != I_WORD && !lname[x]) x++;
+	while (x < to && cov[x] != I_INSN && cov[x] != I_WORD && cov[x] != I_STR && !lname[x]) x++;
 	return x;
+}
+
+static void emit_gap_labels(unsigned a, unsigned b)
+{
+	while (a < b) {
+		unsigned x = a + 1;
+
+		while (x < b && !lname[x]) x++;
+		print_labels(a);
+		emit_gap(a, x);
+		a = x;
+	}
 }
 
 static void emit_seg(unsigned from, unsigned to)
@@ -1398,6 +1579,17 @@ static void emit_seg(unsigned from, unsigned to)
 		else if (cov[a] == I_WORD) {
 			emit_word(a);
 			a += 2; 
+		}
+		else if (cov[a] == I_STR) {
+			unsigned k;
+
+			for (k = 1; k < ilen[a] && !lname[a + k]; k++) ;
+			if (k < ilen[a]) {
+				emit_gap(a, a + k);
+				emit_gap_labels(a + k, a + ilen[a]);
+			} else
+				emit_str(a, ilen[a]);
+			a += ilen[a];
 		}
 		else {
 			unsigned b = nextbound(a, to);
@@ -1483,6 +1675,7 @@ static void finalize_labels(void)
 			unsigned s = a;
 
 			while (cov[s] == I_BODY) s--;
+			if (cov[s] == I_STR && lpr[a] <= 3) break;
 			if (lpr[a] <= 3) demote_item(s);
 			else {
 				lpr[a] = 0;
@@ -1581,9 +1774,8 @@ usage:
 		if (!changed) break;
 	}
 
-	collecting = true; out = fopen("/dev/null", "w");
+	collecting = true; out = NULL;
 	emit_all(file);
-	fclose(out);
 	finalize_labels();
 	if (opt_sig) build_sigs();
 	collecting = false; out = stdout; stat_insn = stat_data = 0;
