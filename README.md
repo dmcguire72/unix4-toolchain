@@ -376,7 +376,7 @@ The emulator contains a standalone PDP-11 Emulator, supporting the base non hard
   usr
   % ^C
   > rem same as:
-  > bin\v4win -r sys --here /bin/sh
+  > bin\v4win.exe -r sys --here /bin/sh
   %
   ```
 
