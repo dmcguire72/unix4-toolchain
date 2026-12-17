@@ -308,6 +308,13 @@ int main(void)
         goto fail;
     }
 
+    if (argc == 1 &&
+        (!append(commandLine, BUF_SIZE, L" ") ||
+         !append_quoted(commandLine, BUF_SIZE, L"/bin/sh")))
+    {
+        goto fail;
+    }
+
     bool inOptions = true;
     bool isValue = false;
 
