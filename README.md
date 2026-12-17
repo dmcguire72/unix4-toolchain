@@ -305,7 +305,7 @@ strip file ...
 
 The userspace emulator translates Unix V4 syscalls to POSIX, and handles host integrations.
 
-The emulator contains a standalone PDP-11 Emulator, supporting the base non hardware/IO instructions, EIS instructions, and FP-11 Floating Point Unit instructions used in Unix V4 programs. Unlike other PDP-11 emulators, there is no hardware level emulation, thus programs depending on slow clock speeds might break.
+The emulator contains a standalone PDP-11 Emulator, supporting the base non hardware/IO instructions, EIS instructions, and FP-11 Floating Point Unit instructions used in Unix V4 programs on the PDP-11/40 and PDP-11/45. Unlike other PDP-11 emulators, there is no hardware level emulation, thus programs depending on slow clock speeds might break.
 
 > [!WARNING]
 >
