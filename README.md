@@ -59,10 +59,6 @@ rm build.old
 
 ### Windows
 
-> [!NOTE]
->
-> only emulator is supported on windows
-
 ```batch
 gcc build.c -o build.exe    :: mingw gcc
 clang build.c -o build.exe  :: mingw clang, or msvc/llvm clang
@@ -352,7 +348,7 @@ The emulator contains a standalone PDP-11 Emulator, supporting the base non hard
   <pre><code>https://danielm.pages.dev/useful/unix_v4_debug.tar.xz
   https://dmcguire.pages.dev/useful/unix_v4_debug.tar.xz</code></pre>
 
-  You can use a tool like <a href="https://7-zip.org/download.html">7-Zip</a> to extract these archives.
+  You can use a tool like <a href="https://7-zip.org/download.html">7-Zip</a> to extract these archives to /sys/ (where `/` is the root of this repository).
 
   <sub><sub>*Binaries rebuilt from thier original code without being stripped like the original.</sub></sub>
 
@@ -360,7 +356,8 @@ The emulator contains a standalone PDP-11 Emulator, supporting the base non hard
   </details>
 
   ```batch
-  ./v4win -r <path-to-extracted-v4-image-folder> --here /bin/sh
+  bin\v4run sys/bin/sh
+  bin\v4win -r <path-to-extracted-v4-image-folder> --here /bin/sh
   ```
 
 ## G. Disassembler
