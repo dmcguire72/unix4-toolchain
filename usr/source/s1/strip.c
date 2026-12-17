@@ -16,7 +16,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#ifdef _WIN32
+#include "../../../tools/common/v4host.h"
+#else
 #include <unistd.h>
+#endif
 
 #define STEXIT_OK	0
 #define STEXIT_ERR	1
@@ -51,7 +55,7 @@ mesg(const char *m, const char *name)
 }
 
 static void
-rmtmp(void)
+droptmp(void)
 {
 	if (tmpmade) {
 		unlink(tmpnam_);
@@ -63,7 +67,7 @@ static void
 sigint(int sig)
 {
 	(void)sig;
-	rmtmp();
+	droptmp();
 	_exit(STEXIT_ERR);
 }
 
@@ -88,7 +92,13 @@ mktmp(void)
 	int fd;
 
 	if (td == NULL || *td == '\0')
+		
+#ifdef _WIN32
+		td = v4_tmpdir();
+#else
 		td = "/tmp";
+#endif
+
 	for (c = 'a'; c <= 'z'; c++) {
 		snprintf(tmpnam_, sizeof tmpnam_, "%s/stm%c", td, c);
 		fd = open(tmpnam_, O_WRONLY | O_CREAT | O_EXCL, 0400);
@@ -123,14 +133,14 @@ strip1(const char *name)
 		mesg("improper format: ", name);
 		close(fo);
 		close(fi);
-		rmtmp();
+		droptmp();
 		return 0;
 	}
 	if (r3 < HDRSZ) {
 		mesg("unexpected EOF: ", name);
 		close(fo);
 		close(fi);
-		rmtmp();
+		droptmp();
 		return 0;
 	}
 	r2 = (long)rd16(buf + 2) + rd16(buf + 4) + HDRSZ;
@@ -143,7 +153,7 @@ strip1(const char *name)
 			mesg("can't write temp file for: ", name);
 			close(fo);
 			close(fi);
-			rmtmp();
+			droptmp();
 			return 0;
 		}
 		r2 -= r3;
@@ -161,14 +171,14 @@ strip1(const char *name)
 	ti = open(tmpnam_, O_RDONLY);
 	if (ti < 0) {
 		mesg("can't read temp file for: ", name);
-		rmtmp();
+		droptmp();
 		return -1;
 	}
 	fo = open(name, O_WRONLY | O_TRUNC);
 	if (fo < 0) {
 		mesg("can't rewrite: ", name);
 		close(ti);
-		rmtmp();
+		droptmp();
 		return 0;
 	}
 	signal(SIGINT, SIG_IGN);
@@ -178,7 +188,7 @@ strip1(const char *name)
 	close(fo);
 	if (catchint)
 		signal(SIGINT, sigint);
-	rmtmp();
+	droptmp();
 	return 0;
 }
 
@@ -187,6 +197,9 @@ main(int argc, char **argv)
 {
 	int i;
 
+#ifdef _WIN32
+	v4_binary_io();
+#endif
 	if (signal(SIGINT, SIG_IGN) != SIG_IGN) {
 		catchint = 1;
 		signal(SIGINT, sigint);

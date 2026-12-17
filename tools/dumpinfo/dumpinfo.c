@@ -6,9 +6,54 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#ifdef _MSC_VER
+static int optind = 1;
+static char *optarg;
+
+static int
+getopt(int argc, char **argv, const char *spec)
+{
+	static int pos = 1;
+	const char *a, *p;
+	int c;
+
+	if (optind >= argc)
+		return -1;
+	a = argv[optind];
+	if (pos == 1) {
+		if (a[0] != '-' || a[1] == '\0')
+			return -1;
+		if (strcmp(a, "--") == 0) {
+			optind++;
+			return -1;
+		}
+	}
+	c = a[pos++];
+	p = c == ':' ? NULL : strchr(spec, c);
+	if (p != NULL && p[1] == ':') {
+		if (a[pos] != '\0')
+			optarg = argv[optind] + pos;
+		else if (optind + 1 < argc)
+			optarg = argv[++optind];
+		else
+			p = NULL;
+		optind++;
+		pos = 1;
+	} else if (a[pos] == '\0') {
+		optind++;
+		pos = 1;
+	}
+	return p != NULL ? c : '?';
+}
+#else
 #include <unistd.h>
+#endif
 
 #include "v4dump.h"
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 
 #define MAX_REGS 64
 
@@ -863,6 +908,9 @@ int main(int argc, char **argv)
 
 	setlocale(LC_TIME, "");
 
+#ifdef _WIN32
+	_setmode(1, _O_BINARY);
+#endif
 	while ((opt = getopt(argc, argv, "arflpbycs:m:x:o:h")) != -1) {
 		switch (opt) {
 		case 'a': all = 1; break;

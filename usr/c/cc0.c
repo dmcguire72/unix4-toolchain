@@ -46,6 +46,16 @@ static int
 getchar0(void)
 {
 	int c = fgetc(fin);
+#ifdef _WIN32
+	if (c == '\r') {
+		int n = fgetc(fin);
+
+		if (n == '\n')
+			c = n;
+		else if (n != EOF)
+			ungetc(n, fin);
+	}
+#endif
 
 	return c == EOF ? 0 : c;
 }

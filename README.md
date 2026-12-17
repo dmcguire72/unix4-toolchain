@@ -65,7 +65,7 @@ clang build.c -o build.exe  :: mingw clang, or msvc/llvm clang
 clang-cl build.c
 cl build.c
 
-build [all|clean|debug]
+build [all|clean|debug|strip]
 ```
 
 ## Installation
@@ -141,7 +141,7 @@ lrwxrwxrwx 1 root root -- MMM DD --:-- /usr/bin/v4-uninstall -> /opt/v4/bin/unin
 
 ### Windows Installation
 
-Coming Soon!
+There is no installer yet.
 
 ## A. CC
 

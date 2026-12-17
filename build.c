@@ -2,12 +2,12 @@
 // $ cc build.c -o build
 // $ ./build [all|strip|clean]...
 //
-// usage (windows: emulator, disassembler and launcher only):
+// usage (windows):
 // > gcc build.c -o build.exe          (mingw gcc)
 // > clang build.c -o build.exe        (mingw clang, or msvc clang)
 // > clang-cl build.c
 // > cl build.c
-// > build [all|clean|debug]...
+// > build [all|clean|debug|strip]...
 //
 // this will rebuild itself if the source file is changed 
 // after the first build (given this files name is not changed)
@@ -84,7 +84,7 @@ static bool make_dir(const char *path) {
 #define EMU_WIN32 EMU "/win32"
 #define W_OBJ OBJ "/v4win"
 #define W_EXE BIN "/v4win.exe"
-#define W_DIS BIN "/v4dis.exe"
+#define W_DIS BIN "/v4-disasm.exe"
 #define W_RUN BIN "/v4run.exe"
 #define W_STAMP W_OBJ "/build.cfg"
 
@@ -171,28 +171,113 @@ static bool append_headers(const char *dir, File_Paths *deps) {
     return true;
 }
 
-static bool build_tool(const Toolchain *tc, bool force, const char *src,
-                       const char *exe, const char *obj, bool shell32) {
-    int rebuild = force ? 1 : needs_rebuild1(exe, src);
+#define W_TOOLS TMP "/tools"
+#define W_STACK 8388608
+
+static bool build_tool(const Toolchain *tc, bool force, const char **srcs,
+                       size_t nsrcs, const char *exe, const char *inc,
+                       bool shell32, bool async) {
+    File_Paths deps = {0};
+    da_append_many(&deps, srcs, nsrcs);
+    if (!append_headers(C_SRC, &deps) || !append_headers(S1_SRC, &deps) ||
+        !append_headers("tools/common", &deps)) return false;
+    int rebuild = force ? 1 : needs_rebuild(exe, deps.items, deps.count);
+    da_free(deps);
     if (rebuild < 0) return false;
     if (!rebuild) return true;
 
     log_action("CC", exe);
+    String_View name = sv_from_cstr(path_name(exe));
+    sv_chop_suffix(&name, sv_from_cstr(".exe"));
+    const char *objdir = temp_sprintf(W_TOOLS"/"SV_Fmt, SV_Arg(name));
+    if (!make_dir(objdir)) return false;
+
     Cmd cmd = {0};
     cmd_append(&cmd, tc->cc);
     append_cflags(&cmd, tc);
+    if (inc) cmd_append(&cmd, temp_sprintf("-I%s", inc));
+    if (!tc->cl_style) cmd_append(&cmd, "-Wno-implicit-fallthrough");
+    da_append_many(&cmd, srcs, nsrcs);
+
     if (tc->cl_style) {
-        cmd_append(&cmd, src, temp_sprintf("/Fo%s", obj), temp_sprintf("/Fe:%s", exe));
-        if (shell32) cmd_append(&cmd, "/link", "shell32.lib");
+        cmd_append(&cmd, temp_sprintf("/Fo%s/", objdir),
+                   temp_sprintf("/Fe:%s", exe));
+        cmd_append(&cmd, "/link", temp_sprintf("/STACK:%d", W_STACK));
+        if (shell32) cmd_append(&cmd, "shell32.lib");
+    } else if (tc->msvc_abi) {
+        cmd_append(&cmd, "-o", exe, temp_sprintf("-Wl,/STACK:%d", W_STACK));
+        if (shell32) cmd_append(&cmd, "-Wl,/DEFAULTLIB:shell32.lib");
     } else {
-        cmd_append(&cmd, src, "-o", exe);
+        cmd_append(&cmd, "-o", exe, temp_sprintf("-Wl,--stack,%d", W_STACK));
         if (shell32) cmd_append(&cmd, "-lshell32");
+        cmd_append(&cmd, "-lm");
+        if (strcmp(path_name(exe), "v4-tp.exe") == 0)
+            cmd_append(&cmd, "-municode");
     }
-    return cmd_run(&cmd);
+
+    return async ? cmd_run(&cmd, .async = &procs) : cmd_run(&cmd);
+}
+
+static const char *w_tool_names[] = {
+    "v4-cc", "v4-cc0", "v4-cc1", "v4-cvopt", "v4-as", "v4-as2",
+    "v4-ld", "v4-ar", "v4-strip", "v4-tp", "v4-dumpinfo"
+};
+
+static bool build_toolchain(const Toolchain *tc, bool force) {
+    if (!make_dir(BLD)) return false;
+
+    #define TOOL(exe, inc, shell32, async, ...) do { \
+        const char *s_[] = { __VA_ARGS__ }; \
+        if (!build_tool(tc, force, s_, ARRAY_LEN(s_), BIN "/v4-" exe ".exe", inc, shell32, async)) return false; \
+    } while (0)
+
+    TOOL("cvopt", NULL, false, false, C_SRC"/cvopt.c");
+    const char *tabs[] = {"regtab", "efftab", "cctab", "sptab"};
+    for (size_t i = 0; i < ARRAY_LEN(tabs); ++i) {
+        const char *src = temp_sprintf("tables/%s.s", tabs[i]);
+        const char *dst = temp_sprintf(BLD"/%s.c", tabs[i]);
+        const char *deps[] = {src, BIN"/v4-cvopt.exe"};
+        int rebuild = needs_rebuild(dst, deps, 2);
+        if (rebuild < 0) return false;
+        if (!rebuild) continue;
+        log_action("CVOPT", dst);
+        Cmd cmd = {0};
+        cmd_append(&cmd, ".\\" BIN "\\v4-cvopt.exe", src, dst);
+        if (!cmd_run(&cmd)) return false;
+    }
+
+    TOOL("cc0", C_SRC, false, true, C_SRC"/cc0.c", C_SRC"/cc0t.c", C_SRC"/ccrt.c");
+    TOOL("cc1", C_SRC, false, true, C_SRC"/cc1.c", C_SRC"/cc1t.c", C_SRC"/ccrt.c",
+         BLD"/regtab.c", BLD"/efftab.c", BLD"/cctab.c", BLD"/sptab.c");
+    TOOL("cc",       NULL, false, true, C_SRC"/cc11.c");
+    TOOL("as",       NULL, false, true, S1_SRC"/as1.c", S1_SRC"/astab.c");
+    TOOL("as2",      NULL, false, true, S1_SRC"/as2.c", S1_SRC"/astab.c");
+    TOOL("ld",       NULL, false, true, S1_SRC"/ld.c");
+    TOOL("ar",       NULL, false, true, S1_SRC"/ar.c");
+    TOOL("strip",    NULL, false, true, S1_SRC"/strip.c");
+    TOOL("tp",       NULL, true,  true, S1_SRC"/tp-win.c");
+    TOOL("dumpinfo", "tools/common", false, true, "tools/dumpinfo/dumpinfo.c");
+    #undef TOOL
+    return procs_flush(&procs);
+}
+
+static bool remove_dir_files(const char *dir) {
+    if (!file_exists(dir)) return true;
+    File_Paths names = {0};
+    if (!read_entire_dir(dir, &names)) return false;
+    for (size_t i = 0; i < names.count; ++i) {
+        if (strcmp(names.items[i], ".") == 0 || strcmp(names.items[i], "..") == 0) continue;
+        const char *path = temp_sprintf("%s/%s", dir, names.items[i]);
+        if (get_file_type(path) == FILE_DIRECTORY) {
+            if (!remove_dir_files(path)) return false;
+        } else if (!delete_file(path)) return false;
+    }
+    da_free(names);
+    return RemoveDirectoryA(dir);
 }
 
 static bool build_v4win(const Toolchain *tc) {
-    const char *dirs[] = { TMP, BIN, OBJ, W_OBJ };
+    const char *dirs[] = { TMP, BIN, OBJ, W_OBJ, TMP "/tools" };
     for (size_t i = 0; i < ARRAY_LEN(dirs); ++i) {
         if (!make_dir(dirs[i])) return false;
     }
@@ -200,26 +285,35 @@ static bool build_v4win(const Toolchain *tc) {
     Cmd cfg = {0};
     cmd_append(&cfg, tc->cc, tc->msvc_abi ? "msvc" : "mingw");
     append_cflags(&cfg, tc);
+
     String_Builder stamp = {0}, old = {0};
     cmd_render(cfg, &stamp);
     bool force = !file_exists(W_STAMP) || !read_entire_file(W_STAMP, &old) ||
-                 old.count != stamp.count || memcmp(old.items, stamp.items, stamp.count) != 0;
+                 old.count != stamp.count ||
+                 memcmp(old.items, stamp.items, stamp.count) != 0;
     if (force && file_exists(W_STAMP) && !delete_file(W_STAMP)) return false;
 
     File_Paths headers = {0};
-    if (!append_headers(EMU, &headers) || !append_headers(EMU_WIN32, &headers)) return false;
+    if (!append_headers(EMU, &headers) ||
+        !append_headers(EMU_WIN32, &headers)) return false;
 
     File_Paths objs = {0};
     bool stale[ARRAY_LEN(win_src)];
+
     for (size_t i = 0; i < ARRAY_LEN(win_src); ++i) {
         String_View name = sv_from_cstr(path_name(win_src[i]));
         sv_chop_suffix(&name, sv_from_cstr(".c"));
-        const char *obj = temp_sprintf(W_OBJ"/"SV_Fmt"%s", SV_Arg(name), tc->cl_style ? ".obj" : ".o");
+        const char *obj = temp_sprintf(
+            W_OBJ"/"SV_Fmt"%s",
+            SV_Arg(name),
+            tc->cl_style ? ".obj" : ".o"
+        );
         da_append(&objs, obj);
 
         File_Paths deps = {0};
         da_append(&deps, win_src[i]);
         da_append_many(&deps, headers.items, headers.count);
+
         int rebuild = force ? 1 : needs_rebuild(obj, deps.items, deps.count);
         da_free(deps);
         if (rebuild < 0) return false;
@@ -228,81 +322,112 @@ static bool build_v4win(const Toolchain *tc) {
 
     for (size_t i = 0; i < ARRAY_LEN(win_src); ++i) {
         if (!stale[i]) continue;
+
         const char *src = win_src[i];
         const char *obj = objs.items[i];
         log_action("CC", obj);
+
         Cmd cmd = {0};
         cmd_append(&cmd, tc->cc);
         append_cflags(&cmd, tc);
-        if (tc->cl_style) cmd_append(&cmd, "/c", src, temp_sprintf("/Fo%s", obj));
-        else              cmd_append(&cmd, "-c", src, "-o", obj);
+
+        if (tc->cl_style)
+            cmd_append(&cmd, "/c", src, temp_sprintf("/Fo%s", obj));
+        else
+            cmd_append(&cmd, "-c", src, "-o", obj);
+
         if (!cmd_run(&cmd, .async = &procs)) return false;
     }
 
     const char *rc = EMU_WIN32 "/v4win.rc";
-    const char *res = tc->msvc_abi ? W_OBJ "/v4win.res" : W_OBJ "/v4win.res.o";
+    const char *res = tc->msvc_abi
+        ? W_OBJ "/v4win.res"
+        : W_OBJ "/v4win.res.o";
+
     int rebuild = force ? 1 : needs_rebuild1(res, rc);
     if (rebuild < 0) return false;
+
     if (rebuild) {
         log_action("RC", res);
         Cmd cmd = {0};
+
         if (tc->msvc_abi) {
             const char *env = getenv("RC");
-            cmd_append(&cmd, env && *env ? env : "rc", "/nologo", "/I", EMU_WIN32, "/fo", res, rc);
+            cmd_append(&cmd, env && *env ? env : "rc",
+                       "/nologo", "/I", EMU_WIN32, "/fo", res, rc);
         } else {
-            cmd_append(&cmd, find_windres(tc->cc), "-I", EMU_WIN32, rc, "-O", "coff", "-o", res);
+            cmd_append(&cmd, find_windres(tc->cc),
+                       "-I", EMU_WIN32, rc, "-O", "coff", "-o", res);
         }
+
         if (!cmd_run(&cmd, .async = &procs)) return false;
     }
+
     if (!procs_flush(&procs)) return false;
     da_append(&objs, res);
 
     rebuild = force ? 1 : needs_rebuild(W_EXE, objs.items, objs.count);
     if (rebuild < 0) return false;
+
     if (rebuild) {
         log_action("LD", W_EXE);
         Cmd cmd = {0};
         cmd_append(&cmd, tc->cc);
+
         if (tc->cl_style) {
-            cmd_append(&cmd, "/nologo", tc->debug ? "/MTd" : "/MT", "/Fe:" W_EXE);
+            cmd_append(&cmd, "/nologo",
+                       tc->debug ? "/MTd" : "/MT",
+                       "/Fe:" W_EXE);
             da_append_many(&cmd, objs.items, objs.count);
             cmd_append(&cmd, "/link", "/SUBSYSTEM:CONSOLE");
+
             if (tc->debug) cmd_append(&cmd, "/DEBUG");
+
             cmd_append(&cmd, "kernel32.lib", "shell32.lib", "advapi32.lib");
         } else {
             if (tc->debug) cmd_append(&cmd, "-g");
+
             cmd_append(&cmd, "-o", W_EXE);
             da_append_many(&cmd, objs.items, objs.count);
-            cmd_append(&cmd, "-lshell32", "-ladvapi32");
+
+            if (tc->msvc_abi) {
+                cmd_append(&cmd,
+                    "-Wl,/SUBSYSTEM:CONSOLE",
+                    "-Wl,/DEFAULTLIB:kernel32.lib",
+                    "-Wl,/DEFAULTLIB:shell32.lib",
+                    "-Wl,/DEFAULTLIB:advapi32.lib"
+                );
+            } else {
+                cmd_append(&cmd, "-lshell32", "-ladvapi32");
+            }
         }
+
         if (!cmd_run(&cmd, .dont_reset = false)) return false;
     }
 
-    if (!build_tool(tc, force, "tools/v4dis/v4dis.c", W_DIS, W_OBJ "/v4dis.obj", false)) return false;
-    if (!build_tool(tc, force, "tools/v4run/launcher.c", W_RUN, W_OBJ "/launcher.obj", true)) return false;
+    const char *dis_src[] = { "tools/v4dis/v4dis.c" };
+    const char *run_src[] = { "tools/v4run/launcher.c" };
+
+    if (!build_tool(tc, force, dis_src, 1, W_DIS, NULL, false, false))
+        return false;
+    if (!build_tool(tc, force, run_src, 1, W_RUN, NULL, true, false))
+        return false;
+    if (!build_toolchain(tc, force)) return false;
 
     return write_entire_file(W_STAMP, stamp.items, stamp.count);
 }
 
 static bool clean_v4win(void) {
-    log_action("CLEAN", W_EXE " " W_DIS " " W_RUN " " W_OBJ);
-    if (file_exists(W_OBJ)) {
-        File_Paths names = {0};
-        if (!read_entire_dir(W_OBJ, &names)) return false;
-        for (size_t i = 0; i < names.count; ++i) {
-            if (strcmp(names.items[i], ".") == 0 || strcmp(names.items[i], "..") == 0) continue;
-            if (!delete_file(temp_sprintf(W_OBJ"/%s", names.items[i]))) return false;
+    log_action("CLEAN", BIN "/*.exe " W_OBJ " " W_TOOLS " " BLD);
+    if (!remove_dir_files(W_OBJ) || !remove_dir_files(W_TOOLS) || !remove_dir_files(BLD)) return false;
+    const char *names[] = { "v4win", "v4dis", "v4-disasm", "v4run" };
+    const char *exts[] = { "exe", "pdb", "ilk" };
+    for (size_t j = 0; j < ARRAY_LEN(exts); ++j) {
+        for (size_t i = 0; i < ARRAY_LEN(names) + ARRAY_LEN(w_tool_names); ++i) {
+            const char *n = i < ARRAY_LEN(names) ? names[i] : w_tool_names[i - ARRAY_LEN(names)];
+            const char *path = temp_sprintf(BIN "/%s.%s", n, exts[j]);
+            if (file_exists(path) && !delete_file(path)) return false;
         }
-        da_free(names);
-        if (!RemoveDirectoryA(W_OBJ)) return false;
-    }
-    const char *outputs[] = {
-        W_EXE, BIN "/v4win.pdb", BIN "/v4win.ilk",
-        W_DIS, BIN "/v4dis.pdb", BIN "/v4dis.ilk",
-        W_RUN, BIN "/v4run.pdb", BIN "/v4run.ilk"
-    };
-    for (size_t i = 0; i < ARRAY_LEN(outputs); ++i) {
-        if (file_exists(outputs[i]) && !delete_file(outputs[i])) return false;
     }
     return true;
 }
@@ -314,7 +439,7 @@ int main(int argc, char **argv) {
     const char *v = getenv("V");
     verbose = v && strcmp(v, "1") == 0;
 
-    bool do_clean = false, do_all = false;
+    bool do_clean = false, do_all = false, do_strip = false;
     Toolchain tc = {0};
 
     while (argc > 0) {
@@ -322,8 +447,9 @@ int main(int argc, char **argv) {
         if (strcmp(arg, "clean") == 0) do_clean = true;
         else if (strcmp(arg, "all") == 0) do_all = true;
         else if (strcmp(arg, "debug") == 0) tc.debug = true;
+        else if (strcmp(arg, "strip") == 0) do_strip = true;
         else {
-            nob_log(NOB_ERROR, "`%s` is not supported on windows (only: all, clean, debug)", arg);
+            nob_log(NOB_ERROR, "`%s` is not supported on windows (only: all, clean, debug, strip)", arg);
             return 1;
         }
     }
@@ -335,7 +461,16 @@ int main(int argc, char **argv) {
 
     if (!make_dir(TMP)) return 1;
     if (!detect_toolchain(&tc)) return 1;
-    return build_v4win(&tc) ? 0 : 1;
+    if (!build_v4win(&tc)) return 1;
+    if (do_strip && !tc.msvc_abi) {
+        for (size_t i = 0; i < ARRAY_LEN(w_tool_names); ++i) {
+            const char *exe = temp_sprintf(BIN "/%s.exe", w_tool_names[i]);
+            log_action("STRIP", exe);
+            Cmd c = {0}; cmd_append(&c, "strip", exe);
+            if (!cmd_run(&c)) return 1;
+        }
+    }
+    return 0;
 }
 
 #else // !_WIN32

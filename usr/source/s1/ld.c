@@ -15,7 +15,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#ifdef _WIN32
+#include "../../../tools/common/v4host.h"
+#else
 #include <unistd.h>
+#endif
 
 #define LDEXIT_OK	0
 #define LDEXIT_ERR	1
@@ -410,12 +414,20 @@ libpath(char letter)
 	if (access(libbuf, F_OK) == 0)
 		return libbuf;
 
+#ifndef _WIN32
 	char fallback[PATH_MAX + 32];
 	snprintf(fallback, sizeof fallback, "/opt/v4/sys/lib/lib%c.a", letter);
 	if (access(fallback, F_OK) == 0) {
 		snprintf(libbuf, sizeof libbuf, "%s", fallback);
 		return libbuf;
 	}
+#else
+	char fallback[PATH_MAX + 32], name[16];
+	snprintf(name, sizeof name, "lib%c.a", letter);
+	if (v4_syslib(fallback, sizeof fallback, name) == 0 &&
+	    access(fallback, F_OK) == 0)
+		snprintf(libbuf, sizeof libbuf, "%s", fallback);
+#endif
 
 	return libbuf;
 }
@@ -1059,6 +1071,9 @@ pass2(void)
 int
 main(int argc_, char **argv)
 {
+#ifdef _WIN32
+	v4_binary_io();
+#endif
 	if (signal(SIGINT, SIG_IGN) != SIG_IGN)
 		signal(SIGINT, sigint);
 	um = umask(0);

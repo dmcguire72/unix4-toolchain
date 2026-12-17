@@ -13,9 +13,23 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 #include <sys/stat.h>
+#ifdef _WIN32
+#include "../../tools/common/v4host.h"
+#else
+#include <unistd.h>
 #include <sys/wait.h>
+#endif
+
+#ifdef _WIN32
+#define RTEXT "rt"
+#else
+#define RTEXT "r"
+#endif
+
+#ifndef V4_PREFIX
+#define V4_PREFIX ""
+#endif
 
 #define NAV	    50
 #define SYMSIZ	200
@@ -239,7 +253,7 @@ getline_(void)
 					;
 				if (ibuf == ibuf2)
 					cerror("Nested 'include'", "");
-				if ((ibuf2 = fopen(filname, "r")) == NULL) {
+				if ((ibuf2 = fopen(filname, RTEXT)) == NULL) {
 					cerror("Missing file %s", filname);
 					ibuf2 = NULL;
 				} else
@@ -264,7 +278,7 @@ expand(const char *file)
 	static char sbf[8192];
 
 	exfail = 0;
-	ibuf = ibuf1 = fopen(file, "r");
+	ibuf = ibuf1 = fopen(file, RTEXT);
 	ibuf2 = NULL;
 	if (ibuf1 == NULL)
 		return file;
@@ -307,7 +321,11 @@ getsuf(const char *as)
 	const char *s = as;
 
 	while ((t = *s++) != '\0')
-		if (t == '/')
+		if (t == '/'
+#ifdef _WIN32
+		    || t == '\\'
+#endif
+		    )
 			c = 0;
 		else
 			c++;
@@ -382,6 +400,25 @@ sigexit(int s)
 	dexit();
 }
 
+#ifdef _WIN32
+static int
+callsys(const char *f, char **v)
+{
+	DWORD code;
+
+	if (v4_run(f, v, 0, &code) < 0) {
+		fprintf(stderr, "Can't find %s\n", f);
+		return 1;
+	}
+	if (code >= 0xC0000000UL) {
+		if (code != 0xC000013AUL)
+			fprintf(stderr, "Fatal error in %s\n", f);
+		errs++;
+		dexit();
+	}
+	return (int)code;
+}
+#else
 static int
 callsys(const char *f, char **v)
 {
@@ -407,6 +444,7 @@ callsys(const char *f, char **v)
 	}
 	return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
 }
+#endif
 
 static void
 resolve_lib_path(char *dest, const char *filename)
@@ -419,11 +457,19 @@ resolve_lib_path(char *dest, const char *filename)
 		return;
 	}
 
+#ifndef _WIN32
 	snprintf(path, sizeof path, "/opt/v4/sys/lib/%s", filename);
 	if (access(path, F_OK) == 0) {
 		snprintf(dest, PATH_MAX, "%s", path);
 		return;
 	}
+#else
+	if (v4_syslib(path, sizeof path, filename) == 0 &&
+	    access(path, F_OK) == 0) {
+		snprintf(dest, PATH_MAX, "%s", path);
+		return;
+	}
+#endif
 
 	snprintf(dest, PATH_MAX, "%s/%s", libdir, filename);
 }
@@ -449,13 +495,15 @@ findlayout(const char *argv0)
 		snprintf(libdir, sizeof libdir, "%s", e);
 	else
 		snprintf(libdir, sizeof libdir, "%s/../lib", bindir);
-	snprintf(pass0, sizeof pass0, "%s/cc0", bindir);
-	snprintf(pass1, sizeof pass1, "%s/cc1", bindir);
-	snprintf(pass2c, sizeof pass2c, "%s/c2", bindir);
+	snprintf(pass0, sizeof pass0, "%s/" V4_PREFIX "cc0", bindir);
+	snprintf(pass1, sizeof pass1, "%s/" V4_PREFIX "cc1", bindir);
+	snprintf(pass2c, sizeof pass2c, "%s/" V4_PREFIX "c2", bindir);
+#ifndef _WIN32
 	if (access(pass2c, X_OK) != 0)
 		snprintf(pass2c, sizeof pass2c, "%s", "/opt/v4/sys/lib/c2");
-	snprintf(asprog, sizeof asprog, "%s/as", bindir);
-	snprintf(ldprog, sizeof ldprog, "%s/ld", bindir);
+#endif
+	snprintf(asprog, sizeof asprog, "%s/" V4_PREFIX "as", bindir);
+	snprintf(ldprog, sizeof ldprog, "%s/" V4_PREFIX "ld", bindir);
 	resolve_lib_path(pref, "crt0.o");
 }
 
@@ -467,6 +515,9 @@ main(int argc, char **argv)
 	char tmpl[PATH_MAX];
 	const char *td;
 
+#ifdef _WIN32
+	v4_binary_io();
+#endif
 	i = nc = nl = f20 = nxo = 0;
 	findlayout(argv[0]);
 	while (++i < argc) {
@@ -522,6 +573,9 @@ passa:
 	if (nc == 0)
 		goto nocom;
 	td = getenv("TMPDIR");
+#ifdef _WIN32
+	td = v4_tmpdir();
+#endif
 	snprintf(tmpl, sizeof tmpl, "%s/ctmXXXXXX", (td && *td) ? td : "/tmp");
 	if (pflag == 0) {
 		if (mkdtemp(tmpl) == NULL) {

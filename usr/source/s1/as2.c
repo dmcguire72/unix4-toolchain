@@ -10,8 +10,12 @@
 #include "as.h"
 #include <fcntl.h>
 #include <signal.h>
-#include <unistd.h>
 #include <sys/stat.h>
+#ifdef _WIN32
+#include "../../../tools/common/v4host.h"
+#else
+#include <unistd.h>
+#endif
 
 #define BRLEN	1024
 #define EOT     004
@@ -1365,6 +1369,9 @@ main(int argc, char **argv)
 {
 	int i;
 
+#ifdef _WIN32
+	v4_binary_io();
+#endif
 	if (signal(SIGINT, SIG_IGN) != SIG_IGN)
 		signal(SIGINT, sintr);
 	if (argc < 5) {

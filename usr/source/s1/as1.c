@@ -11,8 +11,12 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
-#include <unistd.h>
 #include <sys/stat.h>
+#ifdef _WIN32
+#include "../../../tools/common/v4host.h"
+#else
+#include <unistd.h>
+#endif
 
 enum {
 	T_UNDEF = 0, T_ABS = 1, T_TEXT = 2, T_DATA = 3, T_BSS = 4,
@@ -76,6 +80,10 @@ static const signed char chartab[128] = {
 #include "../../../tables/chartab.inc"
 };
 
+#ifndef V4_PREFIX
+#define V4_PREFIX ""
+#endif
+
 static const char *tmpdir_cached;
 const char *
 as_tmpdir(void)
@@ -83,7 +91,12 @@ as_tmpdir(void)
 	if (tmpdir_cached == NULL) {
 		const char *t = getenv("TMPDIR");
 
-		tmpdir_cached = (t != NULL && *t != '\0') ? t : "/tmp";
+		tmpdir_cached = (t != NULL && *t != '\0') ? t :
+#ifdef _WIN32
+		    v4_tmpdir();
+#else
+		    "/tmp";
+#endif
 	}
 	return tmpdir_cached;
 }
@@ -190,6 +203,10 @@ rch(void)
 			r0 = inbuf[inbfp++] & 0177;
 			if (r0 == 0)
 				continue;
+#ifdef _WIN32
+			if (r0 == '\r')
+				continue;
+#endif
 			return r0;
 		}
 		if (fin != 0) {
@@ -1131,10 +1148,10 @@ exec_pass2(char **args)
 		} else
 			n = 0;
 		if (n > 0 && (sl = strrchr(self, '/')) != NULL) {
-			snprintf(path, sizeof path, "%.*s/as2", (int)(sl - self), self);
+			snprintf(path, sizeof path, "%.*s/" V4_PREFIX "as2", (int)(sl - self), self);
 			execv(path, args);
 		} else
-			execvp("as2", args);
+			execvp(V4_PREFIX "as2", args);
 	}
 	fprintf(stderr, "as: cannot execute pass 2 (as2)\n");
 }
@@ -1145,6 +1162,9 @@ main(int argc, char **argv)
 	int fd, i, n;
 	char *args[8];
 
+#ifdef _WIN32
+	v4_binary_io();
+#endif
 	argv0 = argv;
 	if (signal(SIGINT, SIG_IGN) != SIG_IGN)
 		signal(SIGINT, sintr);

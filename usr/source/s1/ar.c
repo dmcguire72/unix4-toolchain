@@ -16,7 +16,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#ifdef _WIN32
+#include "../../../tools/common/v4host.h"
+#else
 #include <unistd.h>
+#endif
 
 #define AREXIT_OK	0
 #define AREXIT_ERR	1
@@ -168,7 +172,13 @@ mktmp(void)
 	char c;
 
 	if (td == NULL || *td == '\0')
+		
+#ifdef _WIN32
+		td = v4_tmpdir();
+#else
 		td = "/tmp";
+#endif
+
 
 	for (c = 'a'; c < 'z'; c++) {
 		snprintf(tfil, sizeof tfil, "%s/vtm%c", td, c);
@@ -208,6 +218,13 @@ trim(const char *p)
 {
 	const char *s = strrchr(p, '/');
 
+#ifdef _WIN32
+	const char *q;
+
+	for (q = s != NULL ? s + 1 : p; *q != '\0'; q++)
+		if (*q == '\\' || *q == ':')
+			s = q;
+#endif
 	return s != NULL ? s + 1 : p;
 }
 
@@ -288,7 +305,11 @@ mvfil(char **slot)
 	}
 	setmtim((uint32_t)st.st_mtime);
 	dir[D_UID] = (uint8_t)st.st_uid;
+#ifdef _WIN32
+	dir[D_MODE] = (st.st_mode & _S_IWRITE) ? 0644 : 0444;
+#else
 	dir[D_MODE] = (uint8_t)(st.st_mode & 0377);
+#endif
 	if (st.st_size > 0xffff)
 		namediag(path, " -- too large\n");
 	dir[D_SIZE] = st.st_size & 0377;
@@ -314,7 +335,11 @@ mvfil(char **slot)
 static void
 xtract(void)
 {
-	if (strchr(rname, '/') != NULL)
+	if (strchr(rname, '/') != NULL
+#ifdef _WIN32
+	    || strpbrk(rname, "\\:") != NULL
+#endif
+	    )
 		namediag(rname, " -- cannot create\n");
 	fio = open(rname, O_WRONLY | O_CREAT | O_TRUNC, 0666);
 	if (fio < 0)
@@ -507,6 +532,9 @@ main(int argc, char **argv)
 	int key = 0;
 	int i;
 
+#ifdef _WIN32
+	v4_binary_io();
+#endif
 	if (argc - 2 <= 0)
 		userr();
 	for (k = argv[1]; *k != '\0'; k++) {
