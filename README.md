@@ -2,7 +2,7 @@
 
 ## Preface
 
-This projects provides the Unix 4 Toolchain ported to modern GNU/Linux (all but the C compiler optimization pass is complete!) and a working userspace translation layer and emulator (v4linux).
+This projects provides the Unix 4 Toolchain ported to modern Windows and GNU/Linux (all but the C compiler optimization pass is complete!) and a working userspace translation layer and emulator (v4linux/v4win).
 
 ## Table of contents
 
@@ -46,15 +46,20 @@ This projects provides the Unix 4 Toolchain ported to modern GNU/Linux (all but 
 
 ## Building
 
+> [!NOTE]
+>
+> build.c uses github.com/tsoding/nob.h
+> it will rebuild itself if build.c changes
+>
+> if rebuilt, you might want to:
+> linux: rm build.old
+> windows: rm build.exe.old build.exe.obj
+
 ### Linux
 
 ```bash
 cc build.c -o build 
-# build.c uses github.com/tsoding/nob.h
-# it will rebuild itself if build.c changes
 ./build
-# if rebuilt, you might want to:
-rm build.old
 ```
 
 ### Windows
