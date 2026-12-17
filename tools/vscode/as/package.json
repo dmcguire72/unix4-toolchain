@@ -1,0 +1,33 @@
+{
+	"name": "unix-v4-asm",
+	"displayName": "Research Unix Fourth Edition PDP-11 Assembly",
+	"description": "Targets the Unix Fourth Edition as(1) dialect.",
+	"version": "0.1.1",
+	"publisher": "DanielLMcGuire",
+	"engines": {
+    	"vscode": "^1.60.0"
+  	},
+  	"categories": [
+  	  "Programming Languages"
+  	],
+  	"contributes": {
+  	  	"languages": [
+      		{ "id": "pdp11-v4",
+     			"aliases": [
+  	        		"PDP-11 Assembly (Unix V4)",
+         			"pdp11v4"
+        		],
+        		"extensions": [
+          			".s"
+        		],
+        		"configuration": "./language-configuration.json"
+      		}
+   		 ],
+    	"grammars": [
+    		{ "language": "pdp11-v4",
+				"scopeName": "source.pdp11v4",
+        		"path": "./syntaxes/pdp11-v4.tmLanguage.json"
+      		}
+    	]
+  	}
+}

@@ -1,0 +1,161 @@
+{
+  "name": "PDP-11 Assembly (Unix V4)",
+  "scopeName": "source.pdp11v4",
+  "patterns": [
+    {
+      "name": "string.quoted.other.angle.pdp11v4",
+      "begin": "<",
+      "end": ">|(?=$)",
+      "patterns": [
+        {
+          "name": "constant.character.escape.pdp11v4",
+          "match": "\\\\."
+        }
+      ]
+    },
+    {
+      "name": "constant.character.pair.pdp11v4",
+      "match": "\"(?:\\\\.|[^\\\\])(?:\\\\.|[^\\\\])",
+      "captures": {
+        "0": {
+          "patterns": [
+            {
+              "name": "constant.character.escape.pdp11v4",
+              "match": "\\\\[nte0rap<>\\\\]"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "constant.character.single.pdp11v4",
+      "match": "'(?:\\\\.|[^\\\\])",
+      "captures": {
+        "0": {
+          "patterns": [
+            {
+              "name": "constant.character.escape.pdp11v4",
+              "match": "\\\\[nte0rap<>\\\\]"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "keyword.operator.pdp11v4",
+      "match": "\\\\[/<>%]"
+    },
+    {
+      "name": "comment.line.slash.pdp11v4",
+      "match": "/.*$"
+    },
+    {
+      "match": "(?<![A-Za-z0-9_.])(sys)([ \\t]+)(exit|fork|read|write|open|close|wait|creat|link|unlink|exec|chdir|time|makdir|chmod|chown|break|stat|seek|tell|mount|umount|setuid|getuid|stime|fstat|mdate|stty|gtty|nice|signal)(?![A-Za-z0-9_.])",
+      "captures": {
+        "1": {
+          "name": "keyword.other.syscall.pdp11v4"
+        },
+        "3": {
+          "name": "support.function.syscall.pdp11v4"
+        }
+      }
+    },
+    {
+      "match": "(?<![A-Za-z0-9_.])([0-9])(:)",
+      "captures": {
+        "1": {
+          "name": "entity.name.function.label.local.pdp11v4"
+        },
+        "2": {
+          "name": "punctuation.separator.label.pdp11v4"
+        }
+      }
+    },
+    {
+      "match": "(?<![A-Za-z0-9_.])([A-Za-z_.][A-Za-z0-9_.]*)[ \\t]*(:)",
+      "captures": {
+        "1": {
+          "name": "entity.name.function.label.pdp11v4"
+        },
+        "2": {
+          "name": "punctuation.separator.label.pdp11v4"
+        }
+      }
+    },
+    {
+      "match": "(?<![A-Za-z0-9_.])([A-Za-z_.][A-Za-z0-9_.]*)[ \\t]*(=)",
+      "captures": {
+        "1": {
+          "name": "variable.other.constant.pdp11v4"
+        },
+        "2": {
+          "name": "keyword.operator.assignment.pdp11v4"
+        }
+      }
+    },
+    {
+      "name": "storage.type.directive.pdp11v4",
+      "match": "(?<![A-Za-z0-9_.])(?:\\.endif|\\.globl|\\.byte|\\.even|\\.text|\\.data|\\.comm|\\.bss|\\.if)(?![A-Za-z0-9_.])"
+    },
+    {
+      "name": "variable.language.register.pdp11v4",
+      "match": "(?<![A-Za-z0-9_.])(?:fr0|fr1|fr2|fr3|fr4|fr5|r0|r1|r2|r3|r4|r5|sp|pc)(?![A-Za-z0-9_.])"
+    },
+    {
+      "name": "variable.language.location-counter.pdp11v4",
+      "match": "(?<![A-Za-z0-9_.])(?:\\.\\.|\\.)(?![A-Za-z0-9_.])"
+    },
+    {
+      "name": "keyword.control.branch.pdp11v4",
+      "match": "(?<![A-Za-z0-9_.])(?:blos|bhis|jlos|jhis|bne|beq|bge|blt|bgt|ble|bpl|bmi|bhi|bvc|bvs|bec|bcc|blo|bcs|bes|jbr|jne|jeq|jge|jlt|jgt|jle|jpl|jmi|jhi|jvc|jvs|jec|jcc|jlo|jcs|jes|jmp|jsr|rts|sob|br)(?![A-Za-z0-9_.])"
+    },
+    {
+      "name": "keyword.other.syscall.pdp11v4",
+      "match": "(?<![A-Za-z0-9_.])(?:sys)(?![A-Za-z0-9_.])"
+    },
+    {
+      "name": "keyword.mnemonic.fp.pdp11v4",
+      "match": "(?<![A-Za-z0-9_.])(?:movif|movfi|movof|movfo|movie|movei|ldfps|stfps|cfcc|setf|setd|seti|setl|clrf|negf|absf|tstf|movf|addf|subf|mulf|divf|cmpf|modf)(?![A-Za-z0-9_.])"
+    },
+    {
+      "name": "keyword.mnemonic.pdp11v4",
+      "match": "(?<![A-Za-z0-9_.])(?:movb|cmpb|bitb|bicb|bisb|clrb|comb|incb|decb|negb|adcb|sbcb|tstb|rorb|rolb|asrb|aslb|swab|alsc|ashc|mark|mov|cmp|bit|bic|bis|add|sub|clr|com|inc|dec|neg|adc|sbc|tst|ror|rol|asr|asl|clc|clv|clz|cln|sec|sev|sez|sen|als|mpy|mul|div|ash|dvd|xor|sxt)(?![A-Za-z0-9_.])"
+    },
+    {
+      "name": "constant.numeric.local-label-ref.pdp11v4",
+      "match": "(?<![A-Za-z0-9_.])[0-9][bf](?![A-Za-z0-9_.])"
+    },
+    {
+      "name": "constant.numeric.decimal.pdp11v4",
+      "match": "(?<![A-Za-z0-9_.])[0-9]+\\.(?![A-Za-z0-9_])"
+    },
+    {
+      "name": "constant.numeric.octal.pdp11v4",
+      "match": "(?<![A-Za-z0-9_.])[0-9]+"
+    },
+    {
+      "name": "variable.other.symbol.pdp11v4",
+      "match": "[A-Za-z_.][A-Za-z0-9_.]*"
+    },
+    {
+      "name": "keyword.operator.immediate.pdp11v4",
+      "match": "\\$"
+    },
+    {
+      "name": "keyword.operator.pdp11v4",
+      "match": "[-+*&|!^%=]"
+    },
+    {
+      "name": "punctuation.separator.pdp11v4",
+      "match": "[,;]"
+    },
+    {
+      "name": "punctuation.section.pdp11v4",
+      "match": "[()\\[\\]]"
+    },
+    {
+      "name": "invalid.illegal.character.pdp11v4",
+      "match": "[?@`{}>]"
+    }
+  ]
+}
