@@ -367,7 +367,8 @@ The emulator contains a standalone PDP-11/45 Emulator, supporting the base instr
   ```batch
   > rem v4run converts path arguments (e.g. C:\myfile.txt, ..\path\file.txt) to proper 
   > rem root relative paths (e.g. /host/c/myfile.txt, /host/x/source/repos/path/file.txt)
-  > bin\v4run.exe <program> <args>
+  > rem bin\v4run.exe <program> <args>
+  > bin\v4run.exe
   % ls /
   bin
   dev
@@ -380,7 +381,7 @@ The emulator contains a standalone PDP-11/45 Emulator, supporting the base instr
   usr
   % ^C
   > rem same as:
-  > bin\v4win.exe -r sys --here /bin/sh
+  > bin\v4win.exe -r sys --host --here /bin/sh
   %
   ```
 
