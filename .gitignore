@@ -18,6 +18,7 @@ tools/bin/
 /build
 /build.exe
 /build.exe.old
+/build.exe.obj
 /build.old
 build-examples
 *.vsix
