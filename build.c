@@ -48,6 +48,7 @@
 #define BLD TMP "/build"
 #define OBJ TMP "/obj"
 #define DEP TMP "/deps"
+#define V4RUN "tools/v4run"
 
 static bool verbose = false;
 
@@ -88,6 +89,8 @@ static bool make_dir(const char *path) {
 #define W_DIS BIN "/v4-disasm.exe"
 #define W_RUN BIN "/v4run.exe"
 #define W_STAMP W_OBJ "/build.cfg"
+#define W_CORE_RC EMU_WIN32 "/emu.rc"
+#define W_RUN_RC V4RUN "/launcher.rc"
 
 static const char *win_src[] = {
     EMU"/cpu.c",    EMU"/fpu.c",    EMU"/hooks.c",   EMU"/loader.c",
@@ -160,6 +163,33 @@ static const char *find_windres(const char *cc) {
     return "windres";
 }
 
+static const char *res_path(const Toolchain *tc, const char *dir, const char *name) {
+    return temp_sprintf("%s/%s%s", dir, name, tc->msvc_abi ? ".res" : ".res.o");
+}
+
+static bool build_rc(const Toolchain *tc, bool force, const char *rc,
+                     const char *res, bool async) {
+    int rebuild = force ? 1 : needs_rebuild1(res, rc);
+    if (rebuild < 0) return false;
+    if (!rebuild) return true;
+
+    char *inc = temp_strdup(rc);
+    char *slash = strrchr(inc, '/');
+    if (slash) *slash = '\0'; else strcpy(inc, ".");
+
+    log_action("RC", res);
+    Cmd cmd = {0};
+    if (tc->msvc_abi) {
+        const char *env = getenv("RC");
+        cmd_append(&cmd, env && *env ? env : "rc",
+                   "/nologo", "/I", inc, "/fo", res, rc);
+    } else {
+        cmd_append(&cmd, find_windres(tc->cc),
+                   "-I", inc, rc, "-O", "coff", "-o", res);
+    }
+    return async ? cmd_run(&cmd, .async = &procs) : cmd_run(&cmd);
+}
+
 static bool append_headers(const char *dir, File_Paths *deps) {
     File_Paths names = {0};
     if (!read_entire_dir(dir, &names)) return false;
@@ -177,9 +207,10 @@ static bool append_headers(const char *dir, File_Paths *deps) {
 
 static bool build_tool(const Toolchain *tc, bool force, const char **srcs,
                        size_t nsrcs, const char *exe, const char *inc,
-                       bool shell32, bool async) {
+                       bool shell32, const char *rc, bool async) {
     File_Paths deps = {0};
     da_append_many(&deps, srcs, nsrcs);
+    if (rc) da_append(&deps, rc);
     if (!append_headers(C_SRC, &deps) || !append_headers(S1_SRC, &deps) ||
         !append_headers("tools/common", &deps)) return false;
     int rebuild = force ? 1 : needs_rebuild(exe, deps.items, deps.count);
@@ -193,12 +224,19 @@ static bool build_tool(const Toolchain *tc, bool force, const char **srcs,
     const char *objdir = temp_sprintf(W_TOOLS"/"SV_Fmt, SV_Arg(name));
     if (!make_dir(objdir)) return false;
 
+    const char *res = NULL;
+    if (rc) {
+        res = res_path(tc, objdir, temp_sprintf(SV_Fmt, SV_Arg(name)));
+        if (!build_rc(tc, true, rc, res, false)) return false;
+    }
+
     Cmd cmd = {0};
     cmd_append(&cmd, tc->cc);
     append_cflags(&cmd, tc);
     if (inc) cmd_append(&cmd, temp_sprintf("-I%s", inc));
     if (!tc->cl_style) cmd_append(&cmd, "-Wno-implicit-fallthrough");
     da_append_many(&cmd, srcs, nsrcs);
+    if (res) cmd_append(&cmd, res);
 
     if (tc->cl_style) {
         cmd_append(&cmd, temp_sprintf("/Fo%s/", objdir),
@@ -231,7 +269,7 @@ static bool build_toolchain(const Toolchain *tc, bool force) {
 
     #define TOOL(exe, inc, shell32, async, ...) do { \
         const char *s_[] = { __VA_ARGS__ }; \
-        if (!build_tool(tc, force, s_, ARRAY_LEN(s_), BIN "/v4-" exe ".exe", inc, shell32, async)) return false; \
+        if (!build_tool(tc, force, s_, ARRAY_LEN(s_), BIN "/v4-" exe ".exe", inc, shell32, NULL, async)) return false; \
     } while (0)
 
     TOOL("cvopt", NULL, false, false, C_SRC"/cvopt.c");
@@ -343,34 +381,13 @@ static bool build_v4win(const Toolchain *tc) {
         if (!cmd_run(&cmd, .async = &procs)) return false;
     }
 
-    const char *rc = EMU_WIN32 "/v4win.rc";
-    const char *res = tc->msvc_abi
-        ? W_OBJ "/v4win.res"
-        : W_OBJ "/v4win.res.o";
-
-    int rebuild = force ? 1 : needs_rebuild1(res, rc);
-    if (rebuild < 0) return false;
-
-    if (rebuild) {
-        log_action("RC", res);
-        Cmd cmd = {0};
-
-        if (tc->msvc_abi) {
-            const char *env = getenv("RC");
-            cmd_append(&cmd, env && *env ? env : "rc",
-                       "/nologo", "/I", EMU_WIN32, "/fo", res, rc);
-        } else {
-            cmd_append(&cmd, find_windres(tc->cc),
-                       "-I", EMU_WIN32, rc, "-O", "coff", "-o", res);
-        }
-
-        if (!cmd_run(&cmd, .async = &procs)) return false;
-    }
+    const char *res = res_path(tc, W_OBJ, "v4win");
+    if (!build_rc(tc, force, W_CORE_RC, res, true)) return false;
 
     if (!procs_flush(&procs)) return false;
     da_append(&objs, res);
 
-    rebuild = force ? 1 : needs_rebuild(W_EXE, objs.items, objs.count);
+    int rebuild = force ? 1 : needs_rebuild(W_EXE, objs.items, objs.count);
     if (rebuild < 0) return false;
 
     if (rebuild) {
@@ -410,11 +427,11 @@ static bool build_v4win(const Toolchain *tc) {
     }
 
     const char *dis_src[] = { "tools/v4dis/v4dis.c" };
-    const char *run_src[] = { "tools/v4run/launcher.c" };
+    const char *run_src[] = { V4RUN "/win32.c" };
 
-    if (!build_tool(tc, force, dis_src, 1, W_DIS, NULL, false, false))
+    if (!build_tool(tc, force, dis_src, 1, W_DIS, NULL, false, NULL, false))
         return false;
-    if (!build_tool(tc, force, run_src, 1, W_RUN, NULL, true, false))
+    if (!build_tool(tc, force, run_src, 1, W_RUN, NULL, true, W_RUN_RC, false))
         return false;
     if (!build_toolchain(tc, force)) return false;
 
@@ -1697,7 +1714,7 @@ static bool build_all() {
     if (!compile_direct("tools/v4dis/v4dis.c", BIN"/v4dis", DEP"/bin/v4dis.d", NULL, 0, NULL, 0)) return false;
     if (!compile_direct(S1_SRC"/tp.c", BIN"/tp", DEP"/bin/tp.d", NULL, 0, NULL, 0)) return false;
     if (!compile_direct("tools/dumpinfo/dumpinfo.c", BIN"/dumpinfo", DEP"/bin/dumpinfo.d", NULL, 0, dumpinfo_incs, 1)) return false;
-    if (!compile_direct(EMU_LINUX"/v4linux-dispatch.c", BIN"/v4linux-dispatch", DEP"/bin/v4linux-dispatch.d", NULL, 0, NULL, 0)) return false;
+    if (!compile_direct(V4RUN "/linux.c", BIN"/v4linux-dispatch", DEP"/bin/v4linux-dispatch.d", NULL, 0, NULL, 0)) return false;
 
     if (!procs_flush(&procs)) return false; 
 

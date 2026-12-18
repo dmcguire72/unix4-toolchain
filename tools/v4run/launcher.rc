@@ -9,10 +9,10 @@ BEGIN
   BEGIN
     BLOCK "040904B0"
     BEGIN
-      VALUE "FileDescription", "Unix V4 Emulator"
-      VALUE "ProductName", "v4win"
-      VALUE "InternalName", "v4win"
-      VALUE "OriginalFilename", "v4win.exe"
+      VALUE "FileDescription", "Unix V4 Emulator Launcher"
+      VALUE "ProductName", "V4WIN"
+      VALUE "InternalName", "v4launcher.exe"
+      VALUE "OriginalFilename", "v4run.exe"
       VALUE "FileVersion", "1.0"
     END
   END
