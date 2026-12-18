@@ -310,11 +310,13 @@ strip file ...
 
 The userspace emulator translates Unix V4 syscalls to API calls supported on the host system (win32, or POSIX apis and Linux syscalls), and handles host integrations (from fixing time overflows, to implementing forking on Windows).
 
-The emulator contains a standalone PDP-11/45 Emulator, supporting the base non hardware/IO/kernel instructions, EIS instructions, and FP-11 Floating Point Unit instructions used in Unix V4 programs on the PDP-11/40 and PDP-11/45. Unlike other PDP-11 emulators, there is no hardware level emulation, thus programs depending on slow clock speeds, devices, etc might break.
+The emulator contains a standalone PDP-11/45 Emulator, supporting the base instructions, EIS instructions, and FP-11 Floating Point Unit instructions used in Unix V4 programs on the PDP-11/40 and PDP-11/45.
 
 > [!WARNING]
 >
 > Like any other executable file format, do not trust unknown PDP-11 a.out executables or run them on your system. They can exec/fork (even on windows) other non PDP-11 binaries on your system, use host file descriptors, and properly inherit root privileges if launched as root or via `sudo`, or when ran as "Administrator" on Windows.
+>
+> Unlike other PDP-11 emulators, there is no hardware level emulation, thus programs depending on slow clock speeds, devices, or hardware/IO/kernel instructions will break.
 
 ### Using the emulator
 
