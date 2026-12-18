@@ -51,7 +51,7 @@ jobs:
 
       - name: Set up MSVC environment
         if: matrix.toolchain == 'msvc'
-        uses: ilammy/msvc-dev-cmd@v1
+        uses: dmcguire72/msvc-dev-cmd/@420bb2aa30ed06236f6a005f68d4cb9793b158b1
 
       - name: Bootstrap build (mingw gcc)
         if: matrix.toolchain == 'mingw-gcc'
