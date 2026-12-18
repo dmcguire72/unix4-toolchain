@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux (gcc)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Bootstrap build
+        run: cc build.c -o build
+
+      - name: Build
+        run: ./build
+
+      - name: Fetch V4 image
+        run: sh tools/ci/fetch-image.sh v4
+
+      - name: Check
+        run: ./build check
+
+      - name: Disassembler round-trip
+        run: ./build dis-check
+
+  windows:
+    name: Windows (${{ matrix.toolchain }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: [mingw-gcc, msvc]
+    steps:
+      - name: Keep LF line endings
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+
+      - uses: actions/checkout@v4
+
+      - name: Set up MSVC environment
+        if: matrix.toolchain == 'msvc'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Bootstrap build (mingw gcc)
+        if: matrix.toolchain == 'mingw-gcc'
+        run: gcc build.c -o build.exe
+
+      - name: Bootstrap build (msvc)
+        if: matrix.toolchain == 'msvc'
+        run: cl /nologo build.c
+
+      - name: Build
+        run: .\build.exe all
+
+      - name: Fetch V4 image
+        shell: bash
+        env:
+          TAR: C:/Windows/System32/tar.exe
+        run: bash tools/ci/fetch-image.sh sys
+
+      - name: Check
+        run: .\build.exe check
+
+      - name: Disassembler round-trip
+        run: .\build.exe dis-check
