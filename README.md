@@ -357,7 +357,7 @@ The emulator contains a standalone PDP-11/45 Emulator, supporting the base instr
 
   You can use a tool like <a href="https://7-zip.org/download.html">7-Zip</a> to extract these archives to /sys/ (where `/` is the root of this repository).
 
-  <sub><sub>*Binaries rebuilt from thier original code without being stripped like the original.</sub></sub>
+  <sub><sub>*Binaries rebuilt from thier original code without being stripped like the original. All binaries that do not have identical code and data segments when rebuilt with public code are left unchanged from the stock image.</sub></sub>
 
   <sub>Contact me <a href="mailto:danielmcguire2023@gmail.com">here</a> to host additional mirrors.</sub>
   </details>
