@@ -52,8 +52,10 @@ This projects provides the Unix 4 Toolchain ported to modern Windows and GNU/Lin
 > it will rebuild itself if build.c changes
 >
 > if rebuilt, you might want to:
-> linux: rm build.old
-> windows: rm build.exe.old build.exe.obj
+>
+> linux: `rm build.old`
+>
+> windows: `rm build.exe.old build.exe.obj`
 
 ### Linux
 
