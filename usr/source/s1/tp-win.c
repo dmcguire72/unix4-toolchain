@@ -1,7 +1,9 @@
 /*
  * UNIX Fourth Edition tp(V) Extraction / Creation Utility
  */
+#ifndef _CRT_SECURE_NO_WARNINGS
 #define _CRT_SECURE_NO_WARNINGS
+#endif
 #define WIN32_LEAN_AND_MEAN
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0600

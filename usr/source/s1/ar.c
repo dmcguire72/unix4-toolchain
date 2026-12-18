@@ -306,9 +306,9 @@ mvfil(char **slot)
 	setmtim((uint32_t)st.st_mtime);
 	dir[D_UID] = (uint8_t)st.st_uid;
 #ifdef _WIN32
-	dir[D_MODE] = (st.st_mode & _S_IWRITE) ? 0644 : 0444;
+    dir[D_MODE] = (uint8_t)(((st.st_mode & _S_IWRITE) ? 0644 : 0444) & 0377);
 #else
-	dir[D_MODE] = (uint8_t)(st.st_mode & 0377);
+    dir[D_MODE] = (uint8_t)(st.st_mode & 0377);
 #endif
 	if (st.st_size > 0xffff)
 		namediag(path, " -- too large\n");
