@@ -210,6 +210,7 @@ V4_NORETURN void die_by_sig(int g)
 			trace_backtrace();
 		}
 	}
+	dump_write(g);
 	exit_by_signal(g);
 }
 

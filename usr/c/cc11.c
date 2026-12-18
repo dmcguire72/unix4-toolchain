@@ -41,6 +41,10 @@ static char *llist[NAV];
 static int pflag, sflag, cflag, oflag, proflag, errs;
 static char bindir[PATH_MAX], libdir[PATH_MAX];
 static char pass0[PATH_MAX], pass1[PATH_MAX], pass2c[PATH_MAX];
+#ifdef _WIN32
+static int pass2guest;
+static char pass2run[PATH_MAX];
+#endif
 static char asprog[PATH_MAX], ldprog[PATH_MAX];
 static char pref[PATH_MAX];
 
@@ -501,6 +505,30 @@ findlayout(const char *argv0)
 #ifndef _WIN32
 	if (access(pass2c, X_OK) != 0)
 		snprintf(pass2c, sizeof pass2c, "%s", "/opt/v4/sys/lib/c2");
+#else
+	{
+		char exe[PATH_MAX + 8], guest[PATH_MAX + 8];
+
+		const char *root = getenv("V4WIN_ROOT");
+		int have_guest;
+
+		snprintf(exe, sizeof exe, "%s.exe", pass2c);
+		if (root != NULL && *root != '\0') {
+			snprintf(guest, sizeof guest, "%s/lib/c2", root);
+			have_guest = 1;
+		} else
+			have_guest = v4_syslib(guest, sizeof guest, "c2") == 0;
+		if (access(exe, F_OK) != 0 && have_guest &&
+		    access(guest, F_OK) == 0) {
+			snprintf(pass2run, sizeof pass2run,
+			    "%s/v4run.exe", bindir);
+			if (access(pass2run, F_OK) == 0) {
+				pass2guest = 1;
+				snprintf(pass2c, sizeof pass2c, "%s",
+				    pass2run);
+			}
+		}
+	}
 #endif
 	snprintf(asprog, sizeof asprog, "%s/" V4_PREFIX "as", bindir);
 	snprintf(ldprog, sizeof ldprog, "%s/" V4_PREFIX "ld", bindir);
@@ -634,10 +662,21 @@ passa:
 			continue;
 		}
 		if (oflag) {
-			av[0] = (char *)"c2";
-			av[1] = tmp5;
-			av[2] = tmp3;
-			av[3] = NULL;
+#ifdef _WIN32
+			if (pass2guest) {
+				av[0] = (char *)"v4run";
+				av[1] = (char *)"/lib/c2";
+				av[2] = tmp5;
+				av[3] = tmp3;
+				av[4] = NULL;
+			} else
+#endif
+			{
+				av[0] = (char *)"c2";
+				av[1] = tmp5;
+				av[2] = tmp3;
+				av[3] = NULL;
+			}
 			callsys(pass2c, av);
 			unlink(tmp5);
 		}

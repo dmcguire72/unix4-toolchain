@@ -7,10 +7,14 @@
 #include <wctype.h>
 #include <stdbool.h>
 #include <stdarg.h>
-
-// @TODO recognize paths inside guest root, and rewrite them (e.g. sys/bin/sh -> /bin/sh)
+#include <stdint.h>
+#include <string.h>
 
 #define BUF_SIZE 32768
+
+#define V4_NAME_MAX 14
+
+static wchar_t guestRoot[BUF_SIZE];
 
 static bool is_drive_path(const wchar_t *s)
 {
@@ -111,7 +115,179 @@ static bool names_host_file(const wchar_t *path)
     return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY);
 }
 
-static bool to_host_path(const wchar_t *input, wchar_t *output, size_t outputSize)
+static void v4_alias(const char *name, char out[15])
+{
+    size_t n = strlen(name), blen, elen = 0, plen;
+    const char *dot = strrchr(name, '.');
+    uint32_t h = 2166136261u;
+    size_t i;
+    char ext[5] = "";
+
+    if (n <= V4_NAME_MAX)
+    {
+        memcpy(out, name, n + 1);
+        return;
+    }
+
+    for (i = 0; i < n; i++)
+    {
+        h ^= (unsigned char)name[i];
+        h *= 16777619u;
+    }
+
+    h &= 0xffffff;
+    blen = n;
+
+    if (dot && dot != name)
+    {
+        elen = strlen(dot);
+
+        if (elen <= 4)
+        {
+            memcpy(ext, dot, elen + 1);
+            blen = (size_t)(dot - name);
+        }
+        else
+        {
+            elen = 0;
+        }
+    }
+
+    plen = 14 - 1 - 6 - elen;
+
+    if (plen > blen)
+    {
+        plen = blen;
+    }
+
+    for (i = 0; i < plen; i++)
+    {
+        unsigned char c = name[i];
+        out[i] = (c > ' ' && c < 0177 && c != '/' && c != '~') ? (char)c : '_';
+    }
+
+    snprintf(out + plen, 15 - plen, "~%06x%s", (unsigned)h, ext);
+}
+
+static bool append_component(wchar_t *dst, size_t size, const wchar_t *c, size_t n)
+{
+    static wchar_t tmp[BUF_SIZE];
+    char utf8[BUF_SIZE * 3];
+    char alias[16];
+    wchar_t walias[16];
+
+    if (n == 0)
+    {
+        return true;
+    }
+
+    if (n >= BUF_SIZE)
+    {
+        return false;
+    }
+
+    memcpy(tmp, c, n * sizeof(wchar_t));
+    tmp[n] = L'\0';
+
+    int bytes = WideCharToMultiByte(CP_UTF8, 0, tmp, -1, utf8, (int)sizeof utf8, NULL, NULL);
+
+    if (bytes <= 0 || (size_t)bytes - 1 <= V4_NAME_MAX)
+    {
+        return append(dst, size, tmp);
+    }
+
+    v4_alias(utf8, alias);
+
+    if (MultiByteToWideChar(CP_UTF8, 0, alias, -1, walias, 16) <= 0)
+    {
+        return false;
+    }
+
+    return append(dst, size, walias);
+}
+
+static bool alias_components(const wchar_t *in, wchar_t *out, size_t size)
+{
+    out[0] = L'\0';
+
+    while (*in)
+    {
+        if (*in == L'/')
+        {
+            wchar_t sep[2] = { L'/', L'\0' };
+
+            if (!append(out, size, sep))
+            {
+                return false;
+            }
+
+            in++;
+            continue;
+        }
+
+        const wchar_t *end = wcschr(in, L'/');
+        size_t n = end ? (size_t)(end - in) : wcslen(in);
+
+        if (!append_component(out, size, in, n))
+        {
+            return false;
+        }
+
+        in += n;
+    }
+
+    return true;
+}
+
+static void set_guest_root(const wchar_t *dir)
+{
+    static wchar_t full[BUF_SIZE];
+
+    guestRoot[0] = L'\0';
+
+    DWORD len = GetFullPathNameW(dir, BUF_SIZE, full, NULL);
+
+    if (!len || len >= BUF_SIZE)
+    {
+        return;
+    }
+
+    normalize_slashes(full);
+
+    const wchar_t *p = full;
+
+    if (wcsncmp(p, L"//?/", 4) == 0 && p[4] && p[5] == L':')
+    {
+        p += 4;
+    }
+
+    size_t n = wcslen(p);
+
+    while (n > 0 && p[n - 1] == L'/')
+    {
+        n--;
+    }
+
+    if (n && n < BUF_SIZE)
+    {
+        memcpy(guestRoot, p, n * sizeof(wchar_t));
+        guestRoot[n] = L'\0';
+    }
+}
+
+static const wchar_t *inside_guest_root(const wchar_t *path)
+{
+    size_t n = wcslen(guestRoot);
+
+    if (!n || _wcsnicmp(path, guestRoot, n) != 0 || (path[n] && path[n] != L'/'))
+    {
+        return NULL;
+    }
+
+    return path + n;
+}
+
+static bool to_guest_raw(const wchar_t *input, wchar_t *output, size_t outputSize)
 {
     static wchar_t absolute[BUF_SIZE];
 
@@ -126,9 +302,28 @@ static bool to_host_path(const wchar_t *input, wchar_t *output, size_t outputSiz
 
     const wchar_t *path = absolute;
 
-    if (wcsncmp(path, L"//?/", 4) == 0 && path[4] && path[5] == L':')
+    if (wcsncmp(path, L"//?/UNC/", 8) == 0)
+    {
+        static wchar_t unc[BUF_SIZE];
+
+        if (!format(unc, BUF_SIZE, L"//%ls", path + 8))
+        {
+            return false;
+        }
+
+        wcscpy_s(absolute, BUF_SIZE, unc);
+        path = absolute;
+    }
+    else if (wcsncmp(path, L"//?/", 4) == 0 && path[4] && path[5] == L':')
     {
         path += 4;
+    }
+
+    const wchar_t *rest = inside_guest_root(path);
+
+    if (rest)
+    {
+        return format(output, outputSize, L"%ls", *rest ? rest : L"/");
     }
 
     if (path[0] && path[1] == L':')
@@ -145,25 +340,173 @@ static bool to_host_path(const wchar_t *input, wchar_t *output, size_t outputSiz
     return false;
 }
 
+static bool to_host_path(const wchar_t *input, wchar_t *output, size_t outputSize)
+{
+    static wchar_t raw[BUF_SIZE];
+
+    return to_guest_raw(input, raw, BUF_SIZE) &&
+        alias_components(raw, output, outputSize);
+}
+
+static bool is_path_start(const wchar_t *s)
+{
+    return is_drive_path(s) || is_unc(s) || s[0] == L'/' ||
+        (s[0] == L'\\' && exists(s));
+}
+
+static bool translate_embedded(const wchar_t *arg, const wchar_t *value,
+    wchar_t *output, size_t outputSize)
+{
+    static wchar_t translated[BUF_SIZE];
+    static wchar_t slashed[BUF_SIZE];
+    size_t prefix = (size_t)(value - arg);
+
+    if (is_drive_path(value) || is_unc(value) || (value[0] == L'\\' && exists(value)))
+    {
+        if (!to_host_path(value, translated, BUF_SIZE))
+        {
+            return false;
+        }
+    }
+    else
+    {
+        if (!format(slashed, BUF_SIZE, L"%ls", value))
+        {
+            return false;
+        }
+
+        if (!alias_components(slashed, translated, BUF_SIZE))
+        {
+            return false;
+        }
+    }
+
+    return format(output, outputSize, L"%.*ls%ls", (int)prefix, arg, translated);
+}
+
+static const wchar_t *find_embedded_root(const wchar_t *arg)
+{
+    static wchar_t slashed[BUF_SIZE];
+    size_t n = wcslen(guestRoot);
+
+    if (!n || !format(slashed, BUF_SIZE, L"%ls", arg))
+    {
+        return NULL;
+    }
+
+    normalize_slashes(slashed);
+
+    for (const wchar_t *p = slashed; *p; p++)
+    {
+        if (_wcsnicmp(p, guestRoot, n) == 0 && (p[n] == L'\0' || p[n] == L'/') &&
+            (p == slashed || !iswalnum(p[-1])))
+        {
+            return arg + (p - slashed);
+        }
+    }
+
+    return NULL;
+}
+
 static bool transform_argument(const wchar_t *arg, wchar_t *output, size_t outputSize)
 {
+    static const wchar_t *const path_options[] = {
+        L"-I", L"-L", L"-B", L"-F", L"-isystem", L"-iquote", L"-include",
+        L"-imacros", L"-idirafter", L"-iprefix", L"-iwithprefix",
+        L"-iwithprefixbefore"
+    };
+
+    static wchar_t slashed[BUF_SIZE];
+    static wchar_t full[BUF_SIZE];
+
     if (is_drive_path(arg) || is_unc(arg) ||
         (arg[0] == L'\\' && exists(arg)))
     {
         return to_host_path(arg, output, outputSize);
     }
 
-    if (!format(output, outputSize, L"%ls", arg))
+    if (arg[0] == L'/')
+    {
+        return alias_components(arg, output, outputSize);
+    }
+
+    const wchar_t *equals = wcschr(arg, L'=');
+
+    if (equals && is_path_start(equals + 1))
+    {
+        return translate_embedded(arg, equals + 1, output, outputSize);
+    }
+
+    for (size_t i = 0; i < sizeof path_options / sizeof path_options[0]; i++)
+    {
+        size_t len = wcslen(path_options[i]);
+
+        if (wcsncmp(arg, path_options[i], len) != 0)
+        {
+            continue;
+        }
+
+        const wchar_t *value = arg + len;
+
+        if (is_path_start(value))
+        {
+            return translate_embedded(arg, value, output, outputSize);
+        }
+
+        if (!format(slashed, BUF_SIZE, L"%ls", value))
+        {
+            return false;
+        }
+
+        if (wcschr(slashed, L'\\') && names_host_file(slashed))
+        {
+            normalize_slashes(slashed);
+        }
+
+        return format(output, outputSize, L"%.*ls", (int)len, arg) &&
+            alias_components(slashed, full, BUF_SIZE) &&
+            append(output, outputSize, full);
+    }
+
+    const wchar_t *root = find_embedded_root(arg);
+
+    if (root)
+    {
+        return translate_embedded(arg, root, output, outputSize);
+    }
+
+    if (!format(slashed, BUF_SIZE, L"%ls", arg))
     {
         return false;
     }
 
-    if (arg[0] != L'-' && wcschr(arg, L'\\') && names_host_file(arg))
+    if (arg[0] != L'-' && !wcschr(arg, L' ') &&
+        (wcschr(arg, L'/') || wcschr(arg, L'\\')) && names_host_file(arg))
     {
-        normalize_slashes(output);
+        DWORD len = GetFullPathNameW(arg, BUF_SIZE, full, NULL);
+
+        if (len && len < BUF_SIZE)
+        {
+            normalize_slashes(full);
+
+            const wchar_t *rest = inside_guest_root(full);
+
+            if (rest)
+            {
+                return format(slashed, BUF_SIZE, L"%ls", *rest ? rest : L"/") &&
+                    alias_components(slashed, output, outputSize);
+            }
+        }
+
+        normalize_slashes(slashed);
     }
 
-    return true;
+    if ((arg[0] != L'-' && !wcschr(arg, L' ')) || exists(arg))
+    {
+        return alias_components(slashed, output, outputSize);
+    }
+
+    return format(output, outputSize, L"%ls", arg);
 }
 
 static bool takes_value(const wchar_t *arg)
@@ -296,6 +639,15 @@ int main(void)
 
     const wchar_t *envRoot = _wgetenv(L"V4WIN_ROOT");
 
+    if (envRoot && *envRoot)
+    {
+        set_guest_root(envRoot);
+    }
+    else if (exists(resolvedSys))
+    {
+        set_guest_root(resolvedSys);
+    }
+
     if ((!envRoot || !*envRoot) && exists(resolvedSys) &&
         (!append(commandLine, BUF_SIZE, L" -r ") ||
          !append_quoted(commandLine, BUF_SIZE, resolvedSys)))
@@ -303,7 +655,7 @@ int main(void)
         goto fail;
     }
 
-    if (!append(commandLine, BUF_SIZE, L" --host --here"))
+    if (!append(commandLine, BUF_SIZE, L" --here"))
     {
         goto fail;
     }

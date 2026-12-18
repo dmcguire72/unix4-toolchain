@@ -9,5 +9,6 @@
 typedef long v4_sigflag_t;
 
 int  load_image(const wchar_t *hpath, int argc, char **argv);
+int  dump_write(int gsig);
 
 #endif

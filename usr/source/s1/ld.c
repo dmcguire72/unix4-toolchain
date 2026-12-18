@@ -850,7 +850,11 @@ load2(void)
 
 	base = filnam;
 	for (p = filnam; *p != '\0'; p++)
-		if (*p == '/')
+		if (*p == '/'
+#ifdef _WIN32
+		    || *p == '\\' || *p == ':'
+#endif
+		    )
 			base = p + 1;
 	memset(symbol.name, 0, 8);
 	for (i = 0; i < 8 && base[i] != '\0'; i++)

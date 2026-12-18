@@ -1,5 +1,6 @@
 // usage:
-// $ cc build-examples.c -o build-examples
+// $ cc build-examples.c -o build-examples          (Linux)
+// > cc build-examples.c -o build-examples.exe      (Windows: MinGW, Clang or cl)
 // $ ./build-examples [all|strip|clean]...
 
 // this will rebuild itself if the source file is changed 
@@ -11,6 +12,10 @@
 #include "tools/nob.h"
 
 #include <sys/stat.h>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 #define EXAMPLE "example"
 #define BIN EXAMPLE "/bin"
@@ -71,11 +76,22 @@ static void setup(void) {
     const char *v = getenv("V");
     verbose = v && strcmp(v, "1") == 0;
 
+#ifdef _WIN32
+    cc         = tool_path("V4_CC11",  "bin/v4-cc.exe",    "v4-cc");
+    ar         = tool_path("V4_AR",    "bin/v4-ar.exe",    "v4-ar");
+    strip_tool = tool_path("V4_STRIP", "bin/v4-strip.exe", "v4-strip");
+
+    const char *guest_root = getenv("V4WIN_ROOT");
+    bool have_cc2 = file_exists("bin/v4-c2.exe") > 0 ||
+        (file_exists("bin/v4run.exe") > 0 &&
+         file_exists(temp_sprintf("%s/lib/c2", guest_root && *guest_root ? guest_root : "sys")) > 0);
+#else
     cc         = tool_path("V4_CC11",  "./bin/cc11",  "/usr/bin/v4-cc");
     ar         = tool_path("V4_AR",    "./bin/ar",    "/usr/bin/v4-ar");
     strip_tool = tool_path("V4_STRIP", "./bin/strip", "/usr/bin/v4-strip");
 
     bool have_cc2 = file_exists("./bin/cc2") > 0 || file_exists("/opt/v4/sys/lib/c2") > 0;
+#endif
     const char *flags = getenv("V4_CFLAGS");
     split_words(flags ? flags : (have_cc2 ? "-O" : ""), &cflags);
 }
@@ -111,12 +127,53 @@ static bool run_cc(const char **inputs, size_t input_count, const char *mode) {
     da_append_many(&shown, inputs, input_count);
     echo_cmd(shown);
 
+#ifdef _WIN32
+    String_Builder line = {0};
+    for (size_t i = 0; i < shown.count; ++i) {
+        const char *a = shown.items[i];
+        size_t bs = 0;
+        if (i) sb_append(&line, ' ');
+        sb_append(&line, '"');
+        for (; *a; ++a) {
+            if (*a == '\\') bs++;
+            else {
+                if (*a == '"') for (bs++; bs > 0; bs--) sb_append(&line, '\\');
+                bs = 0;
+            }
+            sb_append(&line, *a);
+        }
+        while (bs-- > 0) sb_append(&line, '\\');
+        sb_append(&line, '"');
+    }
+    sb_append_null(&line);
+    da_free(shown);
+
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    memset(&si, 0, sizeof si);
+    memset(&pi, 0, sizeof pi);
+    si.cb = sizeof si;
+    fflush(NULL);
+    if (!CreateProcessA(NULL, line.items, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)) {
+        fprintf(stderr, "could not run %s (error %lu)\n", cc, GetLastError());
+        sb_free(line);
+        return false;
+    }
+    sb_free(line);
+    DWORD code = 1;
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return code == 0 || code == 1;
+#else
     Cmd cmd = {0};
     cmd_append(&cmd, "sh", "-c", "\"$@\" || [ $? -eq 1 ]", "sh");
     cmd_extend(&cmd, &shown);
     da_free(shown);
 
     return nob_cmd_run(&cmd);
+#endif
 }
 
 static bool compile_object(const char *src, const char *obj) {

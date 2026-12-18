@@ -448,7 +448,7 @@ static void show_identity(void)
 	if (tm && strftime(lb, sizeof lb, "%x %X %Z", tm) == 0)
 		lb[0] = 0;
 
-	printf("v4linux crash dump: %s\n", d.path);
+	printf("v4win/v4linux crash dump: %s\n", d.path);
 	printf("  format      V4DUMP %u.%u, %lu bytes, crc32 %08lx (%s)\n",
 	       d.ver_major, d.ver_minor, (unsigned long)d.len,
 	       (unsigned long)d.crc, d.crc_ok ? "ok" : "MISMATCH");
@@ -863,7 +863,7 @@ static void usage(FILE *o, const char *program)
 	fprintf(o,
 "usage: %s [options] dumpfile\n"
 "\n"
-"Inspect a v4linux crash dump (v4linux-PID.v4dump).  With no selection\n"
+"Inspect a v4win/v4linux crash dump (v4linux-PID.v4dump/v4win-PID.v4dump).  With no selection\n"
 "options a summary is printed: process, crash, registers, memory layout.\n"
 "\n"
 "  -a          everything below except symbols and memory\n"
