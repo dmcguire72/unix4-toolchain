@@ -27,7 +27,7 @@ static const char *plain_src[] = {
 };
 
 static const char *lib_prog_src[] = {
-    EXAMPLE"/crypttest.c", EXAMPLE"/alloctest.c", EXAMPLE"/hello.c"
+    EXAMPLE"/crypttest.c", EXAMPLE"/alloctest.c", EXAMPLE"/hello.c", EXAMPLE"/self-modify.c"
 };
 
 static const char *lib_src[] = {
