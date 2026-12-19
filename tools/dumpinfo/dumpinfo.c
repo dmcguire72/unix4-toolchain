@@ -101,7 +101,15 @@ static struct {
 #define SP d.r[6]
 #define PC d.r[7]
 
-static void die(const char *fmt, ...) __attribute__((noreturn, format(printf, 1, 2)));
+#if defined(__GNUC__) || defined(__clang__)
+#define DI_NORETURN __attribute__((noreturn))
+#define DI_PRINTF(a, b) __attribute__((format(printf, a, b)))
+#else
+#define DI_NORETURN __declspec(noreturn)
+#define DI_PRINTF(a, b)
+#endif
+
+static DI_NORETURN void die(const char *fmt, ...) DI_PRINTF(1, 2);
 
 static void die(const char *fmt, ...)
 {
@@ -115,7 +123,7 @@ static void die(const char *fmt, ...)
 	exit(1);
 }
 
-static void warn(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static void warn(const char *fmt, ...) DI_PRINTF(1, 2);
 
 static void warn(const char *fmt, ...)
 {

@@ -11,7 +11,7 @@ umask 0
 
 ${CC:-cc} -o "$t/ardump" "$here/ardump.c" || exit 2
 
-mk() { yes "$1" | head -c "$2" > "$3/$1"; }
+mk() { yes "$1" 2>/dev/null | head -c "$2" > "$3/$1"; }
 fixtures() {
 	d=$1; mkdir -p "$d/sub"
 	mk a.o 1 "$d"; mk bb.o 17 "$d"; mk ccc.o 511 "$d"; mk dddddddd.o 512 "$d"
