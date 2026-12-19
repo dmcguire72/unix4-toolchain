@@ -263,19 +263,18 @@ extern int hooks_on;
 void hooks_load(void);
 int  jsr_hook(uint16_t target);
 
-#define TR_CPU  1
-#define TR_FPU  2
-#define TR_SYS  4
-#define TR_FUNC 8
-#define TR_ALL  (TR_CPU | TR_FPU | TR_SYS | TR_FUNC)
-
-
 #pragma endregion
 #pragma region TRACING
 
 extern int trace;
 extern int crash_trace;
 extern int trace_multi;
+
+#define TR_CPU  1
+#define TR_FPU  2
+#define TR_SYS  4
+#define TR_FUNC 8
+#define TR_ALL  (TR_CPU | TR_FPU | TR_SYS | TR_FUNC)
 
 void trace_open(const char *path);
 void trace_reopen_append(const char *path);
