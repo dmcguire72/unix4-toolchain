@@ -222,8 +222,13 @@
 #pragma endregion
 #pragma region ERRORS
 
-// @TODO update these comments to match public docs
-#define V4_EPERM     1   /* Not owner */
+// unused
+#define V4_E0        0   /* Error 0 */
+#define V4_E4        4   /* Error 4 */
+#define V4_E14      14   /* Error 14 */
+
+// original (see usr/source/s4/errlst.c)
+#define V4_EPERM     1   /* Not super-user */
 #define V4_ENOENT    2   /* No such file or directory */
 #define V4_ESRCH     3   /* No such process */
 #define V4_EIO       5   /* I/O error */
@@ -235,7 +240,6 @@
 #define V4_EAGAIN   11   /* No more processes */
 #define V4_ENOMEM   12   /* Not enough core */
 #define V4_EACCES   13   /* Permission denied */
-#define V4_EFAULT   14   /* Bad address */
 #define V4_ENOTBLK  15   /* Block device required */
 #define V4_EBUSY    16   /* Mount device busy */
 #define V4_EEXIST   17   /* File exists */
@@ -251,8 +255,11 @@
 #define V4_EFBIG    27   /* File too large */
 #define V4_ENOSPC   28   /* No space left on device */
 #define V4_ESPIPE   29   /* Illegal seek */
-#define V4_EROFS    30   /* Read-only file system */
-#define V4_ENOSYS  100   /* Bad system call */
+#define V4_EROFS    30   /* read-only file system */
+
+// custom
+#define V4_ENOSYS  V4_E0    /* Bad system call */
+#define V4_EFAULT  V4_E14   /* Bad address */
 
 #pragma endregion
 #pragma region SYSCALLS

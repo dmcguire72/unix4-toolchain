@@ -279,7 +279,7 @@ void trace_sys_result(int n, int err, uint16_t r0, uint16_t r1, char *out,
 {
 	out[0] = 0;
 	if (err) {
-		if (r0 == 100) cat(out, sz, "= -1 ENOSYS (Bad system call)");
+		if (r0 == V4_ENOSYS) cat(out, sz, "= -1 ENOSYS (Bad system call)");
 		else if (r0 < 31 && errnames[r0])
 			cat(out, sz, "= -1 %s (%s)", errnames[r0], errtext[r0]);
 		else cat(out, sz, "= -1 E%u", r0);
