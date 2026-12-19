@@ -31,7 +31,7 @@ static const char *const REQUIRED_TOOLS[] = {"as", "as2", "cc0", "cc1", "cc11", 
 #define NTOOLS ((int)(sizeof REQUIRED_TOOLS / sizeof *REQUIRED_TOOLS))
 
 static const char RUNTIME_TEMPLATE[] =
-#include "v4linux-runtime.inc"
+#include "../v4linux-runtime.inc"
     ;
 
 static const char SERVICE_TEMPLATE[] =
