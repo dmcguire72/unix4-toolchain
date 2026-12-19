@@ -8,7 +8,7 @@
 
 #include "numbers.h"
 #include "host.h"
-#include "v4platform.h"	/* linux/ or win32/, chosen by the include path */
+#include "v4platform.h"
 
 #if defined(__GNUC__) || defined(__clang__)
 #define LIKELY(x)   __builtin_expect(!!(x), 1)
@@ -98,20 +98,39 @@ void tty_restore(void);
 extern uint8_t  mem[V4_MEM_LOGICAL];
 extern uint32_t mem_brk;
 extern uint32_t stack_lo;
+extern uint32_t mem_text_end;
+extern uint32_t mem_data_base;
 
-void mem_reset(uint32_t image_end);
-void mem_set_brk(uint32_t end);
-void mem_fault(uint16_t a);
+void mem_reset(uint32_t image_end, uint32_t text_end, uint32_t data_base);
+int  mem_sbreak(uint16_t arg);
+void mem_fault(uint16_t a, int w);
 V4_NORETURN void bus_fault(uint16_t a);
+
+int  mem_u_ok(uint16_t a, uint32_t n, int w);
+int  mem_u_str_ok(uint16_t a);
+void mem_u_put8(uint16_t a, uint8_t v);
+void mem_u_put16(uint16_t a, uint16_t v);
 
 extern uint16_t inst_pc;
 extern uint16_t fault_addr;
 extern int fault_valid;
 
+static inline int mem_unmapped(uint16_t a)
+{
+	return (a >= mem_brk && a < stack_lo) ||
+	       (a >= mem_text_end && a < mem_data_base);
+}
+
 static inline void mchk(uint16_t a)
 {
-	if (UNLIKELY(a >= mem_brk && a < stack_lo))
-		mem_fault(a);
+	if (UNLIKELY(mem_unmapped(a)))
+		mem_fault(a, 0);
+}
+
+static inline void mchk_w(uint16_t a)
+{
+	if (UNLIKELY(mem_unmapped(a) || a < mem_text_end))
+		mem_fault(a, 1);
 }
 
 static inline void mem_check(uint16_t a)
@@ -129,7 +148,7 @@ static inline uint16_t rdw(uint16_t a)
 static inline void wrw(uint16_t a, uint16_t v)
 {
 	if (UNLIKELY(a & 1)) bus_fault(a);
-	mchk(a);
+	mchk_w(a);
 	mem[a] = v;
 	mem[a + 1] = v >> 8;
 }
@@ -180,7 +199,7 @@ static inline void store(uint16_t v, int byte)
 		if (byte) R[regdst] = (R[regdst] & 0177400) | (v & 0377);
 		else R[regdst] = v;
 	} else if (byte) {
-		mchk(ea);
+		mchk_w(ea);
 		mem[ea] = v;
 	} else {
 		wrw(ea, v);
@@ -192,7 +211,7 @@ static inline void storeb_sext(uint16_t v)
 	if (regdst >= 0) {
 		R[regdst] = (uint16_t)(int16_t)(int8_t)v;
 	} else {
-		mchk(ea);
+		mchk_w(ea);
 		mem[ea] = v;
 	}
 }

@@ -135,7 +135,6 @@ void die_by_sig(int g)
 static inline void deliver(int g)
 {
 	uint16_t h = sigtab[g];
-
 	if (trace & TR_SYS) {
 		if (h & 1) tr_line("--- %s ignored {pc=%06o} ---", trace_signame(g), PC);
 		else if (h) tr_line("--- %s {pc=%06o} -> handler 0%o ---",
@@ -147,13 +146,11 @@ static inline void deliver(int g)
 		return;
 	}
 	if (h) {
-		uint16_t sp = SP;
-
+		uint16_t old_pc = PC, old_ps = get_ps();
 		fault_valid = 0;
 		sigtab[g] = 0;
-		sp -= 2; mem[sp] = get_ps(); mem[(uint16_t)(sp + 1)] = get_ps() >> 8;
-		sp -= 2; mem[sp] = PC; mem[(uint16_t)(sp + 1)] = PC >> 8;
-		SP = sp;
+		SP -= 2; wrw(SP, old_ps);
+		SP -= 2; wrw(SP, old_pc);
 		PC = h;
 		return;
 	}
@@ -184,13 +181,12 @@ void prof_sample(void)
 	uint16_t r0 = (uint16_t)(PC - prof_off) >> 1;
 	uint32_t prod = (uint32_t)r0 * prof_scale;
 	uint16_t r1 = (uint16_t)(prod >> 14);
-
 	r1 = (r1 + 1) & ~1;
 	if (r1 >= prof_len) return;
 	r1 += prof_buf;
+	if (!mem_u_ok(r1, 2, 1)) return;
 	{
 		uint16_t v = mem[r1] | mem[(uint16_t)(r1 + 1)] << 8;
-
 		v++;
 		mem[r1] = v;
 		mem[(uint16_t)(r1 + 1)] = v >> 8;

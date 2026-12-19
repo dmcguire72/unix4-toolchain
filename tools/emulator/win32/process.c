@@ -29,7 +29,7 @@ struct fstate {
 	double   ac[8];
 	uint16_t fps;
 	int32_t  fpN, fpZ, fpV, fpC;
-	uint32_t mem_brk, stack_lo;
+	uint32_t mem_brk, stack_lo, mem_text_end, mem_data_base;
 	uint16_t sigtab[64];
 	uint16_t prof_buf, prof_len, prof_off, prof_scale;
 	int32_t  trace, crash_trace, stop_at_exec, host_enabled, tty_crmod, tz_comp;
@@ -172,6 +172,8 @@ int do_fork(void)
 	s->fpN = fpN; s->fpZ = fpZ; s->fpV = fpV; s->fpC = fpC;
 	s->mem_brk = mem_brk;
 	s->stack_lo = stack_lo;
+	s->mem_text_end = mem_text_end;
+	s->mem_data_base = mem_data_base;
 	memcpy(s->sigtab, sigtab, sizeof s->sigtab);
 	s->prof_buf = prof_buf; s->prof_len = prof_len;
 	s->prof_off = prof_off; s->prof_scale = prof_scale;
@@ -290,6 +292,8 @@ int fork_child_main(const wchar_t *arg)
 	fpN = s->fpN; fpZ = s->fpZ; fpV = s->fpV; fpC = s->fpC;
 	mem_brk = s->mem_brk;
 	stack_lo = s->stack_lo;
+	mem_text_end = s->mem_text_end;
+	mem_data_base = s->mem_data_base;
 	memcpy(sigtab, s->sigtab, sizeof sigtab);
 	prof_buf = s->prof_buf; prof_len = s->prof_len;
 	prof_off = s->prof_off; prof_scale = s->prof_scale;

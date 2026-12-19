@@ -89,7 +89,10 @@ int load_image_fp(FILE *f, const char *path, int argc, char **argv)
 	sp = (uint16_t)(-nc - argc * 2 - 4);
 	SP = sp;
 	image_end = (magic == V4_AOUT_NMAGIC) ? dbase + ds + bs : (size_t)ts + ds + bs;
-	mem_reset(image_end);
+	if (magic == V4_AOUT_NMAGIC)
+		mem_reset(image_end, ts, dbase);
+	else
+		mem_reset(image_end, 0, 0);
 	record_image(path, magic, ts, ds, bs, dbase, image_end, sp, argc, argv);
 	sym_load(f, h);
 	hooks_load();

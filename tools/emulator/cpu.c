@@ -98,7 +98,7 @@ void stv(uint32_t a, uint16_t v, int byte)
 		if (byte) R[a & 7] = (R[a & 7] & 0177400) | (v & 0377);
 		else R[a & 7] = v;
 	} else if (byte) {
-		mchk(a);
+		mchk_w(a);
 		mem[a] = v;
 	} else {
 		wrw(a, v);
@@ -128,7 +128,7 @@ void double_op(uint16_t ir, int opc, int byte)
 		fV = 0;
 		if (byte) {
 			if (da & REGBIT) R[da & 7] = (uint16_t)(int16_t)(int8_t)s;
-			else { mchk(da); mem[da] = s; }
+			else { mchk_w(da); mem[da] = s; }
 		} else {
 			stv(da, s, 0);
 		}
@@ -471,7 +471,7 @@ void single_op(uint16_t ir, int byte)
 		v = fN << 3 | fZ << 2 | fV << 1 | fC;
 		if (da & REGBIT) R[da & 7] = (uint16_t)(int16_t)(int8_t)v;
 		else {
-			mchk(da);
+			mchk_w(da);
 			mem[da] = v;
 		}
 		nz(v, 1);

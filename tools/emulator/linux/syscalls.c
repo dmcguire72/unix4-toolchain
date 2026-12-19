@@ -350,6 +350,8 @@ fail:
 static struct stat dirst[16];
 static char fisdir[16];
 
+static uint8_t facc[16] = { 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3 };
+
 static inline int hostfd(int fd)
 {
 	if (fd < 0 || fd >= V4_NOFILE || fdtab[fd] < 0) {
@@ -367,6 +369,7 @@ static inline int allocfd(int h)
 		if (fdtab[i] < 0) {
 			fdtab[i] = h;
 			fisdir[i] = 0;
+			facc[i] = 3;
 			return i;
 		}
 	}
@@ -551,37 +554,46 @@ static inline void reap_kid(pid_t h, uint16_t *g)
 
 static inline void put16(uint16_t base, int off, uint16_t v)
 {
-	mem[(uint16_t)(base + off)] = v;
-	mem[(uint16_t)(base + off + 1)] = v >> 8;
+	mem_u_put16((uint16_t)(base + off), v);
+}
+
+static inline uint16_t get16(uint16_t a)
+{
+	if ((a & 1) || !mem_u_ok(a, 2, 0))
+		return 0177777;
+	return mem[a] | mem[a + 1] << 8;
 }
 
 static void putstat(uint16_t ub, const struct stat *st, long size)
 {
 	uint16_t mode = 0100000;
+	uint8_t sb[36] = {0};
 	int i;
 
-	for (i = 0; i < 36; i++) mem[(uint16_t)(ub + i)] = 0;
 	if (S_ISDIR(st->st_mode)) mode |= 040000;
 	else if (S_ISCHR(st->st_mode)) mode |= 020000;
 	else if (S_ISBLK(st->st_mode)) mode |= 060000;
 	else if (size > 4096) mode |= 010000;
 	mode |= st->st_mode & 06777;
 
-	put16(ub, 0, (uint16_t)(major(st->st_dev) << 8 | minor(st->st_dev)));
-	put16(ub, 2, ino16(st->st_ino));
-	put16(ub, 4, mode);
-	mem[(uint16_t)(ub + 6)] = st->st_nlink > 255 ? 255 : st->st_nlink;
-	mem[(uint16_t)(ub + 7)] = map_uid(st->st_uid);
-	mem[(uint16_t)(ub + 8)] = map_gid(st->st_gid);
-	mem[(uint16_t)(ub + 9)] = (size >> 16) & 0xff;
-	put16(ub, 10, size & 0xffff);
+#define SB16(o, v) (sb[o] = (v) & 0xff, sb[(o) + 1] = ((v) >> 8) & 0xff)
+	SB16(0, (uint16_t)(major(st->st_dev) << 8 | minor(st->st_dev)));
+	SB16(2, ino16(st->st_ino));
+	SB16(4, mode);
+	sb[6] = st->st_nlink > 255 ? 255 : st->st_nlink;
+	sb[7] = map_uid(st->st_uid);
+	sb[8] = map_gid(st->st_gid);
+	sb[9] = (size >> 16) & 0xff;
+	SB16(10, size & 0xffff);
 	if (S_ISCHR(st->st_mode) || S_ISBLK(st->st_mode))
-		put16(ub, 12, (uint16_t)(major(st->st_rdev) << 8 |
-		    minor(st->st_rdev)));
-	put16(ub, 28, h2g_time(st->st_atime) >> 16);
-	put16(ub, 30, h2g_time(st->st_atime) & 0xffff);
-	put16(ub, 32, h2g_time(st->st_mtime) >> 16);
-	put16(ub, 34, h2g_time(st->st_mtime) & 0xffff);
+		SB16(12, (uint16_t)(major(st->st_rdev) << 8 | minor(st->st_rdev)));
+	SB16(28, h2g_time(st->st_atime) >> 16);
+	SB16(30, h2g_time(st->st_atime) & 0xffff);
+	SB16(32, h2g_time(st->st_mtime) >> 16);
+	SB16(34, h2g_time(st->st_mtime) & 0xffff);
+#undef SB16
+	for (i = 0; i < 36; i += 2)
+		put16(ub, i, sb[i] | sb[i + 1] << 8);
 }
 
 
@@ -653,6 +665,25 @@ static inline void sys_nosys(void)
 {
 	if (sigtab[V4_SIGSYS] & 1) { seterr(V4_ENOSYS); return; }
 	trap_sig(V4_SIGSYS);
+}
+
+static inline void sys_efault(void)
+{
+	if (sigtab[V4_SIGSYS] & 1) { seterr(V4_EFAULT); return; }
+	trap_sig(V4_SIGSYS);
+}
+
+static inline int path_args_bad(int n, const uint16_t *a)
+{
+	switch (n) {
+	case V4_OPEN: case V4_CREAT: case V4_UNLINK: case V4_EXEC:
+	case V4_CHDIR: case V4_MKNOD: case V4_CHMOD: case V4_CHOWN:
+	case V4_STAT: case V4_UMOUNT:
+		return !mem_u_str_ok(a[0]);
+	case V4_LINK: case V4_MOUNT:
+		return !mem_u_str_ok(a[0]) || !mem_u_str_ok(a[1]);
+	}
+	return 0;
 }
 
 static inline void host_fds_install(void)
@@ -822,16 +853,17 @@ static void do_sys(int n, uint16_t *a)
 	int r, fd, h;
 
 	fC = 0;
+	if (path_args_bad(n, a)) { sys_efault(); return; }
 	switch (n) {
 	case V4_NULLSYS:
 		return;
 	case V4_EXIT:
 		exit(R[0] & 0377);
 	case V4_FORK: {
-		if (nkids >= MAXKIDS) { seterr(V4_EAGAIN); return; }
+		if (nkids >= MAXKIDS) { seterr(V4_EAGAIN); PC += 2; return; }
 		fflush(NULL);
 		r = fork();
-		if (r < 0) { hosterr(); return; }
+		if (r < 0) { hosterr(); PC += 2; return; }
 		trace_multi = 1;
 		if (r == 0) {
 			uint16_t child = new_gpid(getpid(), 0);
@@ -856,7 +888,8 @@ static void do_sys(int n, uint16_t *a)
 	case V4_READ:
 		h = hostfd(R[0]);
 		if (h < 0) return;
-		if ((uint32_t)a[0] + a[1] > V4_MEM_LOGICAL) a[1] = V4_MEM_LOGICAL - a[0];
+		if (!(facc[R[0]] & 1)) { seterr(V4_EBADF); return; }
+		if (!mem_u_ok(a[0], a[1], 1)) { sys_efault(); return; }
 		r = read(h, mem + a[0], a[1]);
 		if (r < 0) {
 			if (errno == EINTR) return;
@@ -866,7 +899,8 @@ static void do_sys(int n, uint16_t *a)
 	case V4_WRITE:
 		h = hostfd(R[0]);
 		if (h < 0) return;
-		if ((uint32_t)a[0] + a[1] > V4_MEM_LOGICAL) a[1] = V4_MEM_LOGICAL - a[0];
+		if (!(facc[R[0]] & 2)) { seterr(V4_EBADF); return; }
+		if (!mem_u_ok(a[0], a[1], 0)) { sys_efault(); return; }
 		r = write(h, mem + a[0], a[1]);
 		if (r < 0) {
 			if (errno == EINTR) return;
@@ -876,20 +910,23 @@ static void do_sys(int n, uint16_t *a)
 		return;
 	case V4_OPEN: {
 		struct stat st;
+		int m = (a[1] + 1) & 3;
+
 		mappath(a[0], p);
-		if (is_utmp_path(p) && a[1] == 0) {
+		if (is_utmp_path(p) && m == 1) {
 			r = open_dynamic_utmp();
 			st.st_mode = 0;
 		} else if (stat(p, &st) == 0 && S_ISDIR(st.st_mode)) {
-			if (a[1] != 0) { seterr(V4_EISDIR); return; }
+			if (m & 2) { seterr(V4_EISDIR); return; }
 			r = open_v4_dir(p);
 		} else {
-			r = open(p, a[1] == 0 ? O_RDONLY : a[1] == 1 ? O_WRONLY : O_RDWR);
+			r = open(p, m == 2 ? O_WRONLY : m == 3 ? O_RDWR : O_RDONLY);
 			st.st_mode = 0;
 		}
 		if (r < 0) { hosterr(); return; }
 		fd = allocfd(r);
 		if (fd < 0) { seterr(V4_EMFILE); return; }
+		facc[fd] = m;
 		if (S_ISDIR(st.st_mode)) {
 			fisdir[fd] = 1;
 			dirst[fd] = st;
@@ -904,6 +941,7 @@ static void do_sys(int n, uint16_t *a)
 		closehost(h);
 		fdtab[fd] = -1;
 		fisdir[fd] = 0;
+		facc[fd] = 3;
 		return;
 	case V4_WAIT: {
 		int st;
@@ -926,19 +964,20 @@ static void do_sys(int n, uint16_t *a)
 		return;
 	}
 	case V4_CREAT: {
-		mode_t mode = a[1] & 0777;
+		mode_t mode = a[1] & 07777;
 
 		mappath(a[0], p);
-		r = open(p, O_RDWR | O_CREAT | O_EXCL, 0600);
+		r = open(p, O_WRONLY | O_CREAT | O_EXCL, 0600);
 		if (r >= 0) {
 			fchmod(r, mode);
 		} else if (errno == EEXIST) {
-			r = open(p, O_RDWR | O_TRUNC);
-			if (r < 0) r = open(p, O_WRONLY | O_TRUNC);
+			r = open(p, O_WRONLY | O_TRUNC);
 		}
 		if (r < 0) { hosterr(); return; }
 		fd = allocfd(r);
-		if (fd < 0) seterr(V4_EMFILE); else R[0] = fd;
+		if (fd < 0) { seterr(V4_EMFILE); return; }
+		facc[fd] = 2;
+		R[0] = fd;
 		return;
 	}
 	case V4_LINK: {
@@ -993,11 +1032,14 @@ static void do_sys(int n, uint16_t *a)
 
 		rawpath(a[0], original_guest_path);
 		
-		while ((s = rdw(ap)) != 0) {
+		while ((s = get16(ap)) != 0) {
 			if (s == 0177777) { seterr(V4_EFAULT); return; }
 			av[na++] = strs + nc;
 			for (;;) {
-				char c = mem[s++];
+				char c;
+
+				if (!mem_u_ok(s, 1, 0)) { seterr(V4_EFAULT); return; }
+				c = mem[s++];
 				if (nc > V4_MAX_ARGS_LEN) { seterr(V4_E2BIG); return; }
 				strs[nc++] = c;
 				if (!c) break;
@@ -1138,7 +1180,7 @@ static void do_sys(int n, uint16_t *a)
 	}
 	case V4_CHMOD:
 		mappath(a[0], p);
-		if (chmod(p, a[1] & 0777) < 0) hosterr();
+		if (chmod(p, a[1] & 07777) < 0) hosterr();
 		return;
 	case V4_CHOWN: {
 		struct stat st;
@@ -1153,18 +1195,10 @@ static void do_sys(int n, uint16_t *a)
 		if (chown(p, a[1], -1) < 0) hosterr();
 		return;
 	}
-	case V4_BREAK: {
-		uint32_t end = ((uint32_t)a[0] + 63) & ~63u;
-
-		if (end > ((uint32_t)SP & ~63u) && a[0] != 0) {
-			seterr(V4_ENOMEM);
-			return;
-		}
-		if (a[0] != 0)
-			mem_set_brk(end);
-
+	case V4_BREAK:
+		r = mem_sbreak(a[0]);
+		if (r) seterr(r);
 		return;
-	}
 	case V4_STAT: {
 		struct stat st;
 		mappath(a[0], p);
@@ -1184,13 +1218,15 @@ static void do_sys(int n, uint16_t *a)
 		return;
 	}
 	case V4_SEEK: {
-		int w = a[1];
+		int16_t w = (int16_t)a[1];
 		off_t off;
-
+		int wh;
 		h = hostfd(R[0]);
 		if (h < 0) return;
-		off = (w > 2) ? (off_t)a[0] * 512 : (w == 0 || w == 3) ? (off_t)a[0] : (int16_t)a[0];
-		if (lseek(h, off, (w % 3) == 0 ? SEEK_SET : (w % 3) == 1 ? SEEK_CUR : SEEK_END) < 0)
+		off = (w == 0 || w == 3) ? (off_t)a[0] : (off_t)(int16_t)a[0];
+		if (w > 2) off *= 512;
+		wh = (w == 0 || w == 3) ? SEEK_SET : (w == 1 || w == 4) ? SEEK_CUR : SEEK_END;
+		if (lseek(h, off, wh) < 0)
 			hosterr();
 		return;
 	}
@@ -1249,21 +1285,21 @@ static void do_sys(int n, uint16_t *a)
 		if (h < 0) return;
 		if (!isatty(h)) { seterr(V4_ENOTTY); return; }
 		tnote("flags applied to host termios (echo/raw/crmod)");
-		tty_set_flags(h, rdw(a[0] + 4));
+		tty_set_flags(h, get16(a[0] + 4));
 		return;
 	case V4_GTTY:
 		h = hostfd(R[0]);
 		if (h < 0) return;
 		if (!isatty(h)) { seterr(V4_ENOTTY); return; }
-		wrw(a[0] + 0, 0);
-		wrw(a[0] + 2, ('@' << 8) | '#');
-		wrw(a[0] + 4, tty_get_flags(h));
+		put16(a[0], 0, 0);
+		put16(a[0], 2, ('@' << 8) | '#');
+		put16(a[0], 4, tty_get_flags(h));
 		return;
 	case V4_NICE: {
 		int v = (int16_t)R[0];
 
 		if (v > 20) v = 20;
-		if (v < 0 && !suser()) { fC = 0; v = 0; }
+		if (v < 0 && !suser()) v = 0;
 		g_nice = v < 0 ? 0 : v;
 		if (v > 0) { errno = 0; if (nice(v) < 0 && errno) { } }
 		return;
@@ -1302,18 +1338,19 @@ static void do_sys(int n, uint16_t *a)
 		if (i < 0) { seterr(V4_EMFILE); return; }
 		fisdir[i] = fisdir[fd];
 		dirst[i] = dirst[fd];
+		facc[i] = facc[fd];
 		R[0] = i;
 		return;
 	case V4_PIPE: {
 		int pfd[2], fd0, fd1;
 
 		if (pipe(pfd) < 0) { seterr(V4_ENFILE); return; }
-		fd0 = allocfd(pfd[0]);
-		if (fd0 < 0) { close(pfd[1]); seterr(V4_EMFILE); return; }
 		fd1 = allocfd(pfd[1]);
-		if (fd1 < 0) {
-			closehost(fdtab[fd0]);
-			fdtab[fd0] = -1;
+		if (fd1 < 0) { close(pfd[0]); seterr(V4_EMFILE); return; }
+		fd0 = allocfd(pfd[0]);
+		if (fd0 < 0) {
+			closehost(fdtab[fd1]);
+			fdtab[fd1] = -1;
 			seterr(V4_EMFILE);
 			return;
 		}
@@ -1332,12 +1369,12 @@ static void do_sys(int n, uint16_t *a)
 		stime_ = (uint64_t)t.tms_stime * 60 / hz;
 		cutime = (uint64_t)t.tms_cutime * 60 / hz;
 		cstime = (uint64_t)t.tms_cstime * 60 / hz;
-		wrw(a[0] + 0, utime & 0xffff);
-		wrw(a[0] + 2, stime_ & 0xffff);
-		wrw(a[0] + 4, (cutime >> 16) & 0xffff);
-		wrw(a[0] + 6, cutime & 0xffff);
-		wrw(a[0] + 8, (cstime >> 16) & 0xffff);
-		wrw(a[0] + 10, cstime & 0xffff);
+		put16(a[0], 0, utime & 0xffff);
+		put16(a[0], 2, stime_ & 0xffff);
+		put16(a[0], 4, (cutime >> 16) & 0xffff);
+		put16(a[0], 6, cutime & 0xffff);
+		put16(a[0], 8, (cstime >> 16) & 0xffff);
+		put16(a[0], 10, cstime & 0xffff);
 		return;
 	}
 	case V4_PROFIL:
@@ -1428,10 +1465,10 @@ void v4sys(int n)
 		uint16_t t = rdw(PC), ap;
 
 		PC += 2;
-		n = rdw(t) & 077;
+		n = get16(t) & 077;
 		ap = t + 2;
 		for (i = 0; i < nargs[n]; i++) {
-			a[i] = rdw(ap);
+			a[i] = get16(ap);
 			ap += 2;
 		}
 	} else {

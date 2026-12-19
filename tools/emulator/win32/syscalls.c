@@ -123,29 +123,64 @@ void syscalls_init(void)
 
 static void put16(uint16_t base, int off, uint16_t v)
 {
-	mem[(uint16_t)(base + off)] = (uint8_t)v;
-	mem[(uint16_t)(base + off + 1)] = (uint8_t)(v >> 8);
+	mem_u_put16((uint16_t)(base + off), v);
+}
+
+static uint16_t get16(uint16_t a)
+{
+	if ((a & 1) || !mem_u_ok(a, 2, 0))
+		return 0177777;
+	return (uint16_t)(mem[a] | (mem[a + 1] << 8));
 }
 
 static void putstat(uint16_t ub, const struct vstat *st)
 {
 	uint32_t at = h2g_time(st->atime), mt = h2g_time(st->mtime);
+	uint8_t sb[36] = {0};
 	int i;
 
-	for (i = 0; i < 36; i++) mem[(uint16_t)(ub + i)] = 0;
-	put16(ub, 0, st->dev);
-	put16(ub, 2, st->ino);
-	put16(ub, 4, st->mode);
-	mem[(uint16_t)(ub + 6)] = st->nlink;
-	mem[(uint16_t)(ub + 7)] = st->uid;
-	mem[(uint16_t)(ub + 8)] = st->gid;
-	mem[(uint16_t)(ub + 9)] = (st->size >> 16) & 0xff;
-	put16(ub, 10, st->size & 0xffff);
-	if (st->mode & 020000) put16(ub, 12, st->rdev);
-	put16(ub, 28, at >> 16);
-	put16(ub, 30, at & 0xffff);
-	put16(ub, 32, mt >> 16);
-	put16(ub, 34, mt & 0xffff);
+#define SB16(o, v) (sb[o] = (uint8_t)(v), sb[(o) + 1] = (uint8_t)((v) >> 8))
+	SB16(0, st->dev);
+	SB16(2, st->ino);
+	SB16(4, st->mode);
+	sb[6] = st->nlink;
+	sb[7] = st->uid;
+	sb[8] = st->gid;
+	sb[9] = (uint8_t)(st->size >> 16);
+	SB16(10, st->size & 0xffff);
+	if (st->mode & 020000) SB16(12, st->rdev);
+	SB16(28, at >> 16);
+	SB16(30, at & 0xffff);
+	SB16(32, mt >> 16);
+	SB16(34, mt & 0xffff);
+#undef SB16
+	for (i = 0; i < 36; i += 2)
+		put16(ub, i, (uint16_t)(sb[i] | (sb[i + 1] << 8)));
+}
+
+static inline void sys_nosys(void)
+{
+	if (sigtab[V4_SIGSYS] & 1) { seterr(V4_ENOSYS); return; }
+	trap_sig(V4_SIGSYS);
+}
+
+static inline void sys_efault(void)
+{
+	if (sigtab[V4_SIGSYS] & 1) { seterr(V4_EFAULT); return; }
+	trap_sig(V4_SIGSYS);
+}
+
+static inline int path_args_bad(int n, const uint16_t *a)
+{
+	switch (n) {
+	case V4_OPEN: case V4_CREAT: case V4_UNLINK: case V4_EXEC:
+	case V4_CHDIR: case V4_MKNOD: case V4_CHMOD: case V4_CHOWN:
+	case V4_STAT: case V4_UMOUNT:
+		return !mem_u_str_ok(a[0]);
+	case V4_LINK: case V4_MOUNT:
+		return !mem_u_str_ok(a[0]) || !mem_u_str_ok(a[1]);
+	}
+	return 0;
 }
 
 static int is_utmp(const char *g)
@@ -279,12 +314,13 @@ static int sys_exec(uint16_t *a)
 	int k;
 
 	raw_guest(a[0], orig);
-	while ((s = rdw(ap)) != 0) {
-		if (s == 0177777) { seterr(V4_EFAULT); return -1; }
+	while ((s = get16(ap)) != 0) {
+		if (s == 0177777) { sys_efault(); return -1; }
 		av[na++] = strs + nc;
 		for (;;) {
-			char c = (char)mem[s++];
-
+			char c;
+			if (!mem_u_ok(s, 1, 0)) { sys_efault(); return -1; }
+			c = (char)mem[s++];
 			if (nc > V4_MAX_ARGS_LEN) { seterr(V4_E2BIG); return -1; }
 			strs[nc++] = c;
 			if (!c) break;
@@ -299,7 +335,6 @@ static int sys_exec(uint16_t *a)
 		fflush(stdout);
 		ExitProcess(0);
 	}
-
 	if (gpath_abs(orig, g) < 0) { seterr(V4_ENOENT); return -1; }
 	k = gpath_map(g, h);
 	if (k < 0) { seterr(-k); return -1; }
@@ -308,14 +343,11 @@ static int sys_exec(uint16_t *a)
 		return 0;
 	}
 	if (k != HK_REAL) load_errno = V4_EACCES;
-
 	if (load_errno == V4_ENOEXEC || load_errno == V4_ENOENT) {
 		static const char *gdirs[] = { "/bin/", "/usr/bin/" };
-
 		if (!strchr(orig, '/')) {
 			char cand[GPATH_MAX];
 			wchar_t hc[HPATH_MAX];
-
 			for (i = 0; i < 2; i++) {
 				snprintf(cand, sizeof cand, "%s%s", gdirs[i], orig);
 				if (gpath_map(cand, hc) == HK_REAL && load_image(hc, na, av) == 0) {
@@ -325,14 +357,12 @@ static int sys_exec(uint16_t *a)
 			}
 		}
 		if (host_enabled < 0) { seterr(load_errno); return -1; }
-
 		if (trace & TR_SYS)
 			tr_line("exec: %s not a V4 binary, handing to host", orig);
 		{
 			wchar_t found[HPATH_MAX];
 			const wchar_t *prog = NULL;
 			int e;
-
 			if (k == HK_REAL && load_errno == V4_ENOEXEC) prog = h;
 			else if (!strchr(orig, '/') && host_search(orig, found) == 0) prog = found;
 			else if (k == HK_REAL && GetFileAttributesW(h) != INVALID_FILE_ATTRIBUTES) prog = h;
@@ -355,6 +385,7 @@ static void do_sys(int n, uint16_t *a)
 	struct gfile *f;
 
 	fC = 0;
+	if (path_args_bad(n, a)) { sys_efault(); return; }
 	switch (n) {
 	case V4_NULLSYS:
 		return;
@@ -362,98 +393,92 @@ static void do_sys(int n, uint16_t *a)
 		v4_exit(R[0] & 0377);
 	case V4_FORK:
 		r = do_fork();
-		if (r) seterr(r);
+		if (r) { seterr(r); PC += 2; }
 		return;
-	case V4_READ: {
-		uint32_t cnt = a[1];
-
-		if (R[0] >= V4_NOFILE || !gfd[R[0]]) { seterr(V4_EBADF); return; }
-		if ((uint32_t)a[0] + cnt > V4_MEM_LOGICAL) cnt = V4_MEM_LOGICAL - a[0];
-		r = gf_read(gfd[R[0]], mem + a[0], cnt);
+	case V4_READ:
+		if (R[0] >= V4_NOFILE || !gfd[R[0]] || !gfd[R[0]]->rd) { seterr(V4_EBADF); return; }
+		if (!mem_u_ok(a[0], a[1], 1)) { sys_efault(); return; }
+		r = gf_read(gfd[R[0]], mem + a[0], a[1]);
 		if (r == -4) return;
 		if (r < 0) seterr(-r); else R[0] = (uint16_t)r;
 		return;
-	}
-	case V4_WRITE: {
-		uint32_t cnt = a[1];
-
-		if (R[0] >= V4_NOFILE || !gfd[R[0]]) { seterr(V4_EBADF); return; }
-		if ((uint32_t)a[0] + cnt > V4_MEM_LOGICAL) cnt = V4_MEM_LOGICAL - a[0];
-		r = gf_write(gfd[R[0]], mem + a[0], cnt);
+	case V4_WRITE:
+		if (R[0] >= V4_NOFILE || !gfd[R[0]] || !gfd[R[0]]->wr) { seterr(V4_EBADF); return; }
+		if (!mem_u_ok(a[0], a[1], 0)) { sys_efault(); return; }
+		r = gf_write(gfd[R[0]], mem + a[0], a[1]);
 		if (r == -4) return;
 		if (r == -1000) { R[0] = 0; return; }
 		if (r < 0) seterr(-r); else R[0] = (uint16_t)r;
 		return;
-	}
 	case V4_OPEN: {
-		int mode = a[1];
-
+		int m = (a[1] + 1) & 3;
+		int rd = (m & 1) != 0, wr = (m & 2) != 0;
 		k = guest_path(a[0], g, h);
 		if (k < 0) { seterr(-k); return; }
-		if (is_utmp(g) && mode == 0) {
+		if (is_utmp(g) && m == 1) {
 			install_or_fail(utmp_file());
 			return;
 		}
 		switch (k) {
 		case HK_TTYDEV:
 			f = gf_new(GF_CON);
-			if (f) f->rd = f->wr = 1;
+			if (f) { f->rd = rd; f->wr = wr; }
 			install_or_fail(f);
 			return;
 		case HK_NULLDEV: {
-			HANDLE hn = CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, SHARE_ALL,
+			DWORD acc = m == 2 ? GENERIC_WRITE : m == 3 ? GENERIC_READ | GENERIC_WRITE : GENERIC_READ;
+			HANDLE hn = CreateFileW(L"NUL", acc, SHARE_ALL,
 						&inh_sa, OPEN_EXISTING, 0, NULL);
-
 			if (hn == INVALID_HANDLE_VALUE) { werr(); return; }
-			install_or_fail(file_from_handle(hn, 1, 1));
+			install_or_fail(file_from_handle(hn, rd, wr));
 			return;
 		}
 		case HK_HOSTROOT:
-			if (mode) { seterr(V4_EISDIR); return; }
+			if (m & 2) { seterr(V4_EISDIR); return; }
 			f = dir_file(g);
 			if (f == (struct gfile *)-1) return;
+			if (f) f->rd = rd;
 			install_or_fail(f);
 			return;
 		}
 		{
 			DWORD attr = GetFileAttributesW(h), acc;
 			HANDLE hf;
-
 			if (attr == INVALID_FILE_ATTRIBUTES) { werr(); return; }
 			if (attr & FILE_ATTRIBUTE_DIRECTORY) {
-				if (mode) { seterr(V4_EISDIR); return; }
+				if (m & 2) { seterr(V4_EISDIR); return; }
 				f = dir_file(g);
 				if (f == (struct gfile *)-1) return;
+				if (f) f->rd = rd;
 				install_or_fail(f);
 				return;
 			}
-			acc = mode == 0 ? GENERIC_READ : mode == 1 ? GENERIC_WRITE
-			    : GENERIC_READ | GENERIC_WRITE;
+			acc = m == 2 ? GENERIC_WRITE : m == 3 ? GENERIC_READ | GENERIC_WRITE
+			    : GENERIC_READ;
 			hf = CreateFileW(h, acc, SHARE_ALL, &inh_sa, OPEN_EXISTING,
 					 FILE_ATTRIBUTE_NORMAL, NULL);
 			if (hf == INVALID_HANDLE_VALUE) { werr(); return; }
-			install_or_fail(file_from_handle(hf, mode != 1, mode != 0));
+			install_or_fail(file_from_handle(hf, rd, wr));
 		}
 		return;
 	}
 	case V4_CREAT: {
 		HANDLE hf;
 		DWORD attr;
-
 		k = guest_path(a[0], g, h);
 		if (k < 0) { seterr(-k); return; }
 		if (k == HK_HOSTROOT) { seterr(V4_EISDIR); return; }
 		if (k == HK_TTYDEV) {
 			f = gf_new(GF_CON);
-			if (f) f->rd = f->wr = 1;
+			if (f) f->wr = 1;
 			install_or_fail(f);
 			return;
 		}
 		if (k == HK_NULLDEV) {
-			hf = CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, SHARE_ALL,
+			hf = CreateFileW(L"NUL", GENERIC_WRITE, SHARE_ALL,
 					 &inh_sa, OPEN_EXISTING, 0, NULL);
 			if (hf == INVALID_HANDLE_VALUE) { werr(); return; }
-			install_or_fail(file_from_handle(hf, 1, 1));
+			install_or_fail(file_from_handle(hf, 0, 1));
 			return;
 		}
 		attr = GetFileAttributesW(h);
@@ -461,11 +486,8 @@ static void do_sys(int n, uint16_t *a)
 			seterr(V4_EISDIR);
 			return;
 		}
-		hf = CreateFileW(h, GENERIC_READ | GENERIC_WRITE, SHARE_ALL, &inh_sa,
+		hf = CreateFileW(h, GENERIC_WRITE, SHARE_ALL, &inh_sa,
 				 OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-		if (hf == INVALID_HANDLE_VALUE)
-			hf = CreateFileW(h, GENERIC_WRITE, SHARE_ALL, &inh_sa,
-					 OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
 		if (hf == INVALID_HANDLE_VALUE) { werr(); return; }
 		if (GetLastError() == ERROR_ALREADY_EXISTS) {
 			SetFilePointer(hf, 0, NULL, FILE_BEGIN);
@@ -473,7 +495,7 @@ static void do_sys(int n, uint16_t *a)
 		} else if (!(a[1] & 0200)) {
 			SetFileAttributesW(h, FILE_ATTRIBUTE_READONLY);
 		}
-		install_or_fail(file_from_handle(hf, 1, 1));
+		install_or_fail(file_from_handle(hf, 0, 1));
 		return;
 	}
 	case V4_CLOSE:
@@ -616,13 +638,10 @@ static void do_sys(int n, uint16_t *a)
 		tnote("ownership isn't tracked on Windows; chown is a no-op");
 		return;
 	}
-	case V4_BREAK: {
-		uint32_t end = ((uint32_t)a[0] + 63) & ~63u;
-
-		if (end > ((uint32_t)SP & ~63u) && a[0] != 0) { seterr(V4_ENOMEM); return; }
-		if (a[0] != 0) mem_set_brk(end);
+	case V4_BREAK:
+		r = mem_sbreak(a[0]);
+		if (r) seterr(r);
 		return;
-	}
 	case V4_STAT: {
 		struct vstat st;
 
@@ -642,24 +661,25 @@ static void do_sys(int n, uint16_t *a)
 		return;
 	}
 	case V4_SEEK: {
-		int w = a[1];
+		int16_t w = (int16_t)a[1];
 		int64_t off;
+		DWORD wh;
 		LARGE_INTEGER li, np;
-
 		if (R[0] >= V4_NOFILE || !gfd[R[0]]) { seterr(V4_EBADF); return; }
 		f = gfd[R[0]];
-		off = (w > 2) ? (int64_t)a[0] * 512 : (w == 0 || w == 3) ? (int64_t)a[0] : (int16_t)a[0];
+		off = (w == 0 || w == 3) ? (int64_t)a[0] : (int64_t)(int16_t)a[0];
+		if (w > 2) off *= 512;
 		if (f->kind == GF_CON) return;
 		if (f->kind == GF_PIPE) { seterr(V4_ESPIPE); return; }
 		if (f->kind == GF_MEM) {
-			int64_t base = (w % 3) == 0 ? 0 : (w % 3) == 1 ? f->pos : f->len;
-
+			int64_t base = (w == 0 || w == 3) ? 0 : (w == 1 || w == 4) ? f->pos : f->len;
 			if (base + off < 0) { seterr(V4_EINVAL); return; }
 			f->pos = (uint32_t)(base + off);
 			return;
 		}
 		li.QuadPart = off;
-		if (!SetFilePointerEx(f->h, li, &np, (w % 3) == 0 ? FILE_BEGIN : (w % 3) == 1 ? FILE_CURRENT : FILE_END))
+		wh = (w == 0 || w == 3) ? FILE_BEGIN : (w == 1 || w == 4) ? FILE_CURRENT : FILE_END;
+		if (!SetFilePointerEx(f->h, li, &np, wh))
 			werr();
 		return;
 	}
@@ -715,18 +735,18 @@ static void do_sys(int n, uint16_t *a)
 		if (gfd[R[0]]->kind != GF_CON) { seterr(V4_ENOTTY); return; }
 		if (n == V4_STTY) {
 			tnote("flags applied to the Windows console mode (echo/raw/crmod)");
-			tty_set(rdw(a[0] + 4));
+			if (!(a[0] & 1) && mem_u_ok(a[0], 6, 0))
+				tty_set(get16((uint16_t)(a[0] + 4)));
 		} else {
-			wrw(a[0] + 0, 0);
-			wrw(a[0] + 2, ('@' << 8) | '#');
-			wrw(a[0] + 4, tty_get());
+			put16(a[0], 0, 0);
+			put16(a[0], 2, ('@' << 8) | '#');
+			put16(a[0], 4, tty_get());
 		}
 		return;
 	case V4_NICE: {
 		int v = (int16_t)R[0];
-
 		if (v > 20) v = 20;
-		if (v < 0 && !suser()) { fC = 0; v = 0; }
+		if (v < 0 && !suser()) v = 0;
 		g_nice = (uint8_t)(v < 0 ? 0 : v);
 		if (v > 0) SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
 		return;
@@ -756,19 +776,18 @@ static void do_sys(int n, uint16_t *a)
 		HANDLE pr, pw;
 		struct gfile *fr, *fw;
 		int fd0, fd1;
-
 		if (!CreatePipe(&pr, &pw, &inh_sa, 0)) { seterr(V4_ENFILE); return; }
 		fr = file_from_handle(pr, 1, 0);
 		fw = file_from_handle(pw, 0, 1);
-		if (!fr || !fw) { seterr(V4_ENOMEM); return; }
+		if (!fr || !fw) { gf_unref(fr); gf_unref(fw); seterr(V4_ENOMEM); return; }
 		fr->kind = fw->kind = GF_PIPE;
-		fd0 = gf_install(fr);
-		if (fd0 < 0) { gf_unref(fr); gf_unref(fw); seterr(V4_EMFILE); return; }
 		fd1 = gf_install(fw);
-		if (fd1 < 0) {
-			gf_unref(gfd[fd0]);
-			gfd[fd0] = NULL;
-			gf_unref(fw);
+		if (fd1 < 0) { gf_unref(fr); gf_unref(fw); seterr(V4_EMFILE); return; }
+		fd0 = gf_install(fr);
+		if (fd0 < 0) {
+			gf_unref(gfd[fd1]);
+			gfd[fd1] = NULL;
+			gf_unref(fr);
 			seterr(V4_EMFILE);
 			return;
 		}
@@ -780,18 +799,17 @@ static void do_sys(int n, uint16_t *a)
 		FILETIME c, e, kt, ut;
 		uint64_t ku, kk, cu = child_ticks_user, cs = child_ticks_sys;
 		uint32_t utime, stime_;
-
 		GetProcessTimes(GetCurrentProcess(), &c, &e, &kt, &ut);
 		ku = ((uint64_t)ut.dwHighDateTime << 32 | ut.dwLowDateTime) * 60 / 10000000;
 		kk = ((uint64_t)kt.dwHighDateTime << 32 | kt.dwLowDateTime) * 60 / 10000000;
 		utime = (uint32_t)ku;
 		stime_ = (uint32_t)kk;
-		wrw(a[0] + 0, utime & 0xffff);
-		wrw(a[0] + 2, stime_ & 0xffff);
-		wrw(a[0] + 4, (cu >> 16) & 0xffff);
-		wrw(a[0] + 6, cu & 0xffff);
-		wrw(a[0] + 8, (cs >> 16) & 0xffff);
-		wrw(a[0] + 10, cs & 0xffff);
+		put16(a[0], 0, utime & 0xffff);
+		put16(a[0], 2, stime_ & 0xffff);
+		put16(a[0], 4, (cu >> 16) & 0xffff);
+		put16(a[0], 6, cu & 0xffff);
+		put16(a[0], 8, (cs >> 16) & 0xffff);
+		put16(a[0], 10, cs & 0xffff);
 		return;
 	}
 	case V4_PROFIL:
@@ -818,8 +836,8 @@ static void do_sys(int n, uint16_t *a)
 		return;
 	}
 	default:
-		if (sigtab[V4_SIGSYS] & 1) { seterr(V4_ENOSYS); return; }
-		trap_sig(V4_SIGSYS);
+		sys_nosys();
+		return;
 	}
 }
 
@@ -880,12 +898,11 @@ void v4sys(int n)
 
 	if (n == 0) {
 		uint16_t t = rdw(PC), ap;
-
 		PC += 2;
-		n = rdw(t) & 077;
+		n = get16(t) & 077;
 		ap = t + 2;
 		for (i = 0; i < nargs[n]; i++) {
-			a[i] = rdw(ap);
+			a[i] = get16(ap);
 			ap += 2;
 		}
 	} else {
