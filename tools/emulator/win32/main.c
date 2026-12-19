@@ -128,18 +128,20 @@ int main(void)
 		} else if (!strcmp(o, "--chdir") && ai + 1 < wargc) {
 			chdir_to = argv[ai + 1];
 			ai += 2;
-		} else if (!strcmp(o, "--here")) { here = 1; ai++; }
-		else if (!strcmp(o, "--host")) { if (host_enabled == 0) host_enabled = 1; ai++; }
-		else if (!strcmp(o, "--no-host")) { host_enabled = -1; ai++; }
-		else if (!strcmp(o, "--uid") && ai + 1 < wargc) { opt_uid = atoi(argv[ai + 1]); ai += 2; }
-		else if (!strcmp(o, "-x")) { stop_at_exec = 1; ai++; }
-		else if (!strcmp(o, "-t")) { trace |= TR_CPU; ai++; }
-		else if (!strcmp(o, "-s")) { trace |= TR_SYS; ai++; }
-		else if (!strcmp(o, "-F")) { trace |= TR_FPU; ai++; }
-		else if (!strcmp(o, "-f") || !strcmp(o, "--trace-func")) { trace |= TR_FUNC; ai++; }
-		else if (!strcmp(o, "-b") || !strcmp(o, "--backtrace")) { crash_trace = 1; ai++; }
-		else if (!strcmp(o, "-T")) { trace |= TR_ALL; crash_trace = 1; ai++; }
-		else if (!strcmp(o, "-o") && ai + 1 < wargc) { trace_open(argv[ai + 1]); ai += 2; }
+		} else if (!strcmp(o, "--here"))                  { here = 1; ai++; }
+		else if   (!strcmp(o, "--host"))                  { if (host_enabled == 0) host_enabled = 1; ai++; }
+		else if   (!strcmp(o, "--no-host"))               { host_enabled = -1; ai++; }
+		else if   (!strcmp(o, "--uid") && ai + 1 < wargc) { opt_uid = atoi(argv[ai + 1]); ai += 2; }
+		else if   (!strcmp(o, "-x"))                      { stop_at_exec = 1; ai++; }
+		else if   (!strcmp(o, "-t"))                      { trace |= TR_CPU; ai++; }
+		else if   (!strcmp(o, "-s"))                      { trace |= TR_SYS; ai++; }
+		else if   (!strcmp(o, "-F"))                      { trace |= TR_FPU; ai++; }
+		else if   (!strcmp(o, "-f") || 
+				   !strcmp(o, "--trace-func"))            { trace |= TR_FUNC; ai++; }
+		else if   (!strcmp(o, "-b") ||
+		           !strcmp(o, "--backtrace"))             { crash_trace = 1; ai++; }
+		else if   (!strcmp(o, "-T"))                      { trace |= TR_ALL; crash_trace = 1; ai++; }
+		else if   (!strcmp(o, "-o") && ai + 1 < wargc)    { trace_open(argv[ai + 1]); ai += 2; }
 		else break;
 	}
 	if (ai >= wargc) { usage(argv[0]); return 2; }
