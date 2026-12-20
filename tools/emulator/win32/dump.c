@@ -160,7 +160,7 @@ int dump_write(int gsig)
 	buf_u16(&fpu->b, 0);
 	for (i = 0; i < V4D_NAC; i++) {
 		uint64_t bits;
-		double d = i < FP_NUM_AC ? ac[i] : 0;
+		double d = i < FP_NUM_AC ? fp_ac_double(i) : 0.0;
 
 		memcpy(&bits, &d, sizeof bits);
 		buf_u64(&fpu->b, bits);

@@ -26,8 +26,8 @@ struct fstate {
 	uint32_t magic, total;
 	uint16_t R[8];
 	int32_t  fN, fZ, fV, fC;
-	double   ac[8];
-	uint16_t fps;
+	uint64_t ac[FP_NUM_AC];
+	uint16_t fps, fec, fea;
 	int32_t  fpN, fpZ, fpV, fpC;
 	uint32_t mem_brk, stack_lo, mem_text_end, mem_data_base;
 	uint16_t sigtab[64];
@@ -168,7 +168,7 @@ int do_fork(void)
 	s->R[0] = my_gpid;
 	s->fN = fN; s->fZ = fZ; s->fV = fV; s->fC = 0;
 	memcpy(s->ac, ac, sizeof s->ac);
-	s->fps = fps;
+	s->fps = fps; s->fec = fec; s->fea = fea;
 	s->fpN = fpN; s->fpZ = fpZ; s->fpV = fpV; s->fpC = fpC;
 	s->mem_brk = mem_brk;
 	s->stack_lo = stack_lo;
@@ -288,7 +288,7 @@ int fork_child_main(const wchar_t *arg)
 	memcpy(R, s->R, sizeof R);
 	fN = s->fN; fZ = s->fZ; fV = s->fV; fC = s->fC;
 	memcpy(ac, s->ac, sizeof ac);
-	fps = s->fps;
+	fps = s->fps; fec = s->fec; fea = s->fea;
 	fpN = s->fpN; fpZ = s->fpZ; fpV = s->fpV; fpC = s->fpC;
 	mem_brk = s->mem_brk;
 	stack_lo = s->stack_lo;

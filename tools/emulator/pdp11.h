@@ -62,19 +62,29 @@ static inline void nz(uint16_t v, int byte)
 #pragma endregion
 #pragma region FPU
 
-#define FPS_FER	0100000
-#define FPS_FIV	0001000
-#define FPS_FD	0000200
-#define FPS_FL	0000100
-#define FPS_FT	0000040
+#define FPS_FER	 0100000
+#define FPS_FID	 0040000
+#define FPS_FIUV 0004000
+#define FPS_FIU	 0002000
+#define FPS_FIV	 0001000
+#define FPS_FIC	 0000400
+#define FPS_FD	 0000200
+#define FPS_FL	 0000100
+#define FPS_FT	 0000040
+#define FPS_CC	 0000017
+#define FPS_RW	(FPS_FER | FPS_FID | FPS_FIUV | FPS_FIU | FPS_FIV | FPS_FIC | \
+		 FPS_FD | FPS_FL | FPS_FT | FPS_CC)
 
 #define DBL	((fps & FPS_FD) != 0)
 #define LNG	((fps & FPS_FL) != 0)
 #define TRUNC	((fps & FPS_FT) != 0)
 
-extern double ac[8];
+extern uint64_t ac[FP_NUM_AC];
 extern uint16_t fps;
+extern uint16_t fec, fea;
 extern int fpN, fpZ, fpV, fpC;
+
+double fp_ac_double(int i);
 
 #pragma endregion
 #pragma region SIGNALS

@@ -107,7 +107,7 @@
 #pragma endregion
 #pragma region FPU
 
-#define FP_NUM_AC               8
+#define FP_NUM_AC               6
 #define PDP11_WORD_SIZE         2
 #define PDP11_PC_REG            7
 #define PDP11_MODE_DIRECT       0
@@ -124,46 +124,27 @@
 #define FPS_CC_Z_SHIFT          2
 #define FPS_CC_N_SHIFT          3
 
-#define FP_SIGN_BIT             0x8000
-#define FP_SIGN_SHIFT           15
+#define FP_SIGN                 (1ULL << 63)
+#define FP_EXP_POS              55
+#define FP_EXP_FIELD            0377
+#define FP_BIAS                 0200
+#define FP_HB                   (1ULL << FP_EXP_POS)
+#define FP_FRAC_MASK            (FP_HB - 1)
+#define FP_HI32                 0xFFFFFFFF00000000ULL
+#define FP_LO32                 0x00000000FFFFFFFFULL
 
-#define FP_EXP_BIAS             128
-#define FP_EXP_MAX              255
-#define FP_EXP_SHIFT            7
-#define FP_EXP_MASK             0xFF
+#define FP_GUARD                3
+#define FP_NORM                 (FP_HB << FP_GUARD)
+#define FP_CARRY                (FP_HB << (FP_GUARD + 1))
+#define FP_GUARD_MASK           (FP_CARRY - 1)
 
-#define FP_FRAC_HIGH_MASK       0x7F
-#define FP_HIDDEN_BIT           0x80
+#define FP_RND_SNG              (1ULL << (32 + FP_GUARD - 1))
+#define FP_RND_DBL              (1ULL << (FP_GUARD - 1))
+#define FP_RND_CVT              (1ULL << 31)
 
-#define FP_FRAC_BITS_SINGLE     24
-#define FP_FRAC_BITS_DOUBLE     56
-
-#define FP_MANT_SHIFT_WORD0_DBL 48
-#define FP_MANT_SHIFT_WORD0_SNG 16
-#define FP_MANT_SHIFT_WORD1     32
-#define FP_MANT_SHIFT_WORD2     16
-
-#define IEEE754_DOUBLE_SIGN_SHIFT 63
-#define IEEE754_DOUBLE_SIGN_MASK  (1ULL << IEEE754_DOUBLE_SIGN_SHIFT)
-#define IEEE754_DOUBLE_EXP_BIAS   1023
-#define IEEE754_DOUBLE_FRAC_BITS  52
-#define IEEE754_DOUBLE_FRAC_MASK  ((1ULL << IEEE754_DOUBLE_FRAC_BITS) - 1)
-#define IEEE754_DOUBLE_HIDDEN_BIT (1ULL << IEEE754_DOUBLE_FRAC_BITS)
-
-#define FP_FAST_DBL_MANT_SHIFT    3
-#define FP_FAST_SNG_ROUND_BIT     (1ULL << 28)
-#define FP_FAST_SNG_TRUNC_MASK    ((1ULL << 29) - 1)
-#define FP_FAST_SNG_FRAC_SHIFT    29
-#define FP_FAST_SNG_HIDDEN_BIT    (1ULL << 23)
-#define FP_FAST_SNG_FRAC_MASK     0x7FFFFF
-#define FP_FAST_EXP_BIAS_OFFSET   894
-
-#define FP_ROUND_NEAREST_BIAS     0.5
-
-#define FP_INT16_MAX   32767
-#define FP_INT16_MIN   -32768
-#define FP_INT32_MAX_F 2147483647.0
-#define FP_INT32_MIN_F -2147483648.0
+#define FP_DBL_INT_BITS         56
+#define FP_SNG_INT_BITS         24
+#define FP_CVT_JUSTIFY          24
 
 #define FP_IR_AC_SHIFT 6
 #define FP_IR_AC_MASK  3
@@ -174,6 +155,13 @@
 
 #define FP_OP_MASK_GROUP1 0177700
 #define FP_OP_MASK_GROUP2 0177400
+
+#define FEC_OP                  2   /* illegal opcode / mode */
+#define FEC_DZRO                4   /* divide by zero */
+#define FEC_ICVT                6   /* integer conversion error */
+#define FEC_OVFLO               8   /* overflow */
+#define FEC_UNFLO               10  /* underflow */
+#define FEC_UNDFV               12  /* undefined variable */
 
 #define OP_LDFPS 0170100
 #define OP_STFPS 0170200
