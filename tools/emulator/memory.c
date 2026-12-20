@@ -53,19 +53,20 @@ void mem_reset(uint32_t image_end, uint32_t text_end, uint32_t data_base)
 
 int mem_sbreak(uint16_t arg)
 {
-	int nt = (int)(mem_text_end >> 6);
-	int n = (int)(((uint16_t)(arg + 63) >> 6) & 01777) - nseg(nt) * 128;
-	uint32_t nb;
-
-	if (n < 0)
-		n = 0;
-	if (!estabur_ok(nt, n, ss_blocks()))
-		return V4_ENOMEM;
-	nb = mem_data_base + (uint32_t)n * 64;
-	if (nb > mem_brk)
-		memset(mem + mem_brk, 0, nb - mem_brk);
-	mem_brk = nb;
-	return 0;
+    int nt = (int)(mem_text_end >> 6);
+    int n = (int)(((uint32_t)arg + 63u) >> 6) - nseg(nt) * 128;
+    uint32_t nb;
+    if (n < 0)
+        n = 0;
+    if (!estabur_ok(nt, n, ss_blocks()))
+        return V4_ENOMEM;
+    nb = mem_data_base + (uint32_t)n * 64;
+    if (nb > stack_lo || nb > TOP)
+        return V4_ENOMEM;
+    if (nb > mem_brk)
+        memset(mem + mem_brk, 0, nb - mem_brk);
+    mem_brk = nb;
+    return 0;
 }
 
 static int stack_grow(void)
