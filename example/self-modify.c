@@ -1,51 +1,62 @@
-int code[8];
-int *p_code;
+#include "example/instruction.h"
+int dataA[8];
+int *dataB;
 
-free(a);
-printf(fmt);
+free();
+printf();
+b();
 
-s_code()
+s_payload()
 {
-    p_code = calloc(7, 4);
-    if (p_code == 0)
+    int off;
+
+    dataB = calloc(7, 4);
+    if (dataB == 0)
         exit(1);
 
-    p_code[0] = 012746;                     /* mov $D004670, -(sp)   */
-    p_code[1] = "hi\n";
-    p_code[2] = 004737; p_code[3] = printf; /* jsr pc, @$printf */
-    p_code[4] = 005726;                     /* tst (sp)+ */
-    p_code[5] = 000137; p_code[6] = code;   /* jmp @$code */
+    off = 0;
+    dataB[off++] = op2(INST_MOV, EA_IMM, EA_PUSH);
+    dataB[off++] = "hi\n";
+    e_pcall(dataB, &off, printf);
+    e_payload(dataB, &off, b);
 
-    code[0] = 012746;                       /* mov $p_code, -(sp) */
-    code[1] = p_code;
-    code[2] = 004737; code[3] = free;       /* jsr pc, @$free */
-    code[4] = 005726;                       /* tst (sp)+ */
-    code[5] = 012700; code[6] = 42;         /* mov $052, r0 */
-    code[7] = 0104401;                      /* sys exit */
-}
-
-s_payload(src, dest)
-int *src;
-int *dest;
-{
-    src[0] = 000137; src[1] = dest;         /* jmp @$dest */
+    off = 0;
+    dataA[off++] = op2(INST_MOV, EA_IMM, EA_PUSH);
+    dataA[off++] = dataB;
+    e_pcall(dataA, &off, free);
+    e_sysexit(dataA, &off, 42);
 }
 
 a()
 {
-    s_code();
+    s_payload();
+    b();
+}
+
+b()
+{
+    target();
+}
+
+c()
+{
+    int off;
+    off = 0;
+    e_payload(b, &off, dataA);
     target();
 }
 
 target()
 {
-    s_payload(a, p_code);
-    s_payload(target, a);
+    int off;
+    off = 0; e_payload(a, &off, dataB);
+    off = 0; e_payload(b, &off, c);
+    off = 0; e_payload(target, &off, a);
+    b();
 }
 
 main()
 {
     a();
-    target();
     return 0;
 }
