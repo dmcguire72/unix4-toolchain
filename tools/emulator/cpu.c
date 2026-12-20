@@ -1,5 +1,19 @@
 #include "pdp11.h"
 
+#if defined(__GNUC__) || defined(__clang__)
+#define USE_COMPUTED_GOTO 1
+#define FORCE_INLINE static inline __attribute__((always_inline))
+#define NOINLINE __attribute__((noinline))
+#else
+#define USE_COMPUTED_GOTO 0
+#if defined(_MSC_VER)
+#define FORCE_INLINE static __forceinline
+#else
+#define FORCE_INLINE static inline
+#endif
+#define NOINLINE
+#endif
+
 static unsigned long prof_tick;
 
 static inline void branch(int cond, uint16_t ir)
@@ -40,7 +54,7 @@ static inline uint16_t pop(void)
  * `7` - `default`, index deferred / PC-relative deferred, reads `x` at PC, advanced `PC += 2`, and 
  *   returns the 16-bit pointer stored at `R[reg] + x`.
  */
-static inline __attribute__((always_inline))
+FORCE_INLINE
 uint32_t opaddr(int mode, int reg, int size)
 {
 	int inc = (reg >= 6 && size < 2) ? 2 : size;
@@ -67,7 +81,7 @@ uint32_t opaddr(int mode, int reg, int size)
  * Memory: if byte is non-zero, validates the address and returns `mem[a]`. otherwise reads 
  * a 16-bit word via `rdw(a)`.
  */
-static inline __attribute__((always_inline))
+FORCE_INLINE
 uint16_t ldv(uint32_t a, int byte)
 {
 	if (a & REGBIT) {
@@ -91,7 +105,7 @@ uint16_t ldv(uint32_t a, int byte)
  * Memory: if 'byte' is non-zero, memory is validated, and returns `mem[a]`. otherwise reads a 16-bit
  * word via `wrw(a, v)`.
  */
-static inline __attribute__((always_inline))
+FORCE_INLINE
 void stv(uint32_t a, uint16_t v, int byte)
 {
 	if (a & REGBIT) {
@@ -110,7 +124,7 @@ void stv(uint32_t a, uint16_t v, int byte)
  * executes PDP-11 two-operand instructions, extracting source (`sm`, `sr`) and dest (`dm`, `dr`)
  * operands from `ir`.
  */
-static inline __attribute__((always_inline))
+FORCE_INLINE
 void double_op(uint16_t ir, int opc, int byte)
 {
 	int sm = (ir >> 9) & 7, sr = (ir >> 6) & 7;
@@ -194,16 +208,17 @@ void double_op(uint16_t ir, int opc, int byte)
 }
 
 /*
- * executes EIS (PDP-11 Extended Instruction Set) instructions using bits 11-9 as the sub-opcode,
+ * executes EIS instructions using `op` as the sub-opcode,
  * `rg` (bits 8-6) as the register, and bits 5-0 as the second operand.
  */
-static void eis_op(uint16_t ir)
+FORCE_INLINE
+void eis_op_exec(uint16_t ir, int op)
 {
 	int rg = (ir >> 6) & 7, dm = (ir >> 3) & 7, dr = ir & 7;
 	uint16_t s, d, r;
 	uint32_t da;
 
-	switch ((ir >> 9) & 7) {
+	switch (op) {
 	case EIS_MUL: {
 		int32_t res;
 
@@ -316,12 +331,17 @@ static void eis_op(uint16_t ir)
 	trap_sig(V4_SIGINS);
 }
 
+static void eis_op(uint16_t ir)
+{
+	eis_op_exec(ir, (ir >> 9) & 7);
+}
+
 
 /*
- *  Executes PDP-11 single-operand instructions, dispatched by bits 11-6.
+ *  Executes PDP-11 single-operand instructions, dispatched by `op`.
  */
-static inline __attribute__((always_inline))
-void single_op(uint16_t ir, int byte)
+FORCE_INLINE
+void single_op_exec(uint16_t ir, int op, int byte)
 {
 	int dm = (ir >> 3) & 7, dr = ir & 7;
 	uint16_t m = byte ? 0xff : 0xffff;
@@ -330,7 +350,7 @@ void single_op(uint16_t ir, int byte)
 	int c, nc;
 	uint32_t da;
 
-	switch ((ir >> 6) & 077) {
+	switch (op) {
 	case SOP_CLR:
 		da = opaddr(dm, dr, byte ? 1 : 2);
 		fN = 0; fZ = 1; fV = fC = 0;
@@ -472,16 +492,23 @@ void single_op(uint16_t ir, int byte)
 	trap_sig(V4_SIGINS);
 }
 
+FORCE_INLINE
+void single_op(uint16_t ir, int byte)
+{
+	single_op_exec(ir, (ir >> 6) & 077, byte);
+}
+
 /*
  * executes miscellaneous control, jump, return, and byte-swap instructions. 
  */
-static void misc_op(uint16_t ir)
+FORCE_INLINE
+void misc_op_exec(uint16_t ir, int op)
 {
 	int dm = (ir >> 3) & 7, dr = ir & 7;
 	uint16_t t;
 	uint32_t da;
 
-	switch (ir >> 6) {
+	switch (op) {
 	case MISC_GRP_SPECIAL:
 		switch (ir) {
 		case OP_HALT:
@@ -545,10 +572,34 @@ static void misc_op(uint16_t ir)
 	trap_sig(V4_SIGINS);
 }
 
+static void misc_op(uint16_t ir)
+{
+	misc_op_exec(ir, ir >> 6);
+}
+
+FORCE_INLINE
+void jsr_op(uint16_t ir)
+{
+	int rg = (ir >> 6) & 7;
+	uint16_t t;
+	uint32_t da = opaddr((ir >> 3) & 7, ir & 7, 2);
+
+	if (da & REGBIT) trap_sig(V4_SIGINS);
+	t = da;
+	SP -= 2;
+	wrw(SP, R[rg]);
+	R[rg] = PC;
+	PC = t;
+	if (rg == 7 && UNLIKELY(trace & TR_FUNC))
+		trace_call(ir, t);
+	if (rg == 7 && UNLIKELY(hooks_on))
+		jsr_hook(t);
+}
+
 /*
  * executes one instruction (fetch, decode, execute).
  */
-static inline __attribute__((always_inline)) void exec_inst(void)
+FORCE_INLINE void exec_inst(void)
 {
 	uint16_t ir;
 
@@ -588,21 +639,7 @@ static inline __attribute__((always_inline)) void exec_inst(void)
 			}
 		}
 		if ((ir & OP_JSR_MASK) == OP_JSR_VAL) {
-			int rg = (ir >> 6) & 7;
-			uint16_t t;
-
-			uint32_t da = opaddr((ir >> 3) & 7, ir & 7, 2);
-
-			if (da & REGBIT) trap_sig(V4_SIGINS);
-			t = da;
-			SP -= 2;
-			wrw(SP, R[rg]);
-			R[rg] = PC;
-			PC = t;
-			if (rg == 7 && UNLIKELY(trace & TR_FUNC))
-				trace_call(ir, t);
-			if (rg == 7 && UNLIKELY(hooks_on))
-				jsr_hook(t);
+			jsr_op(ir);
 			return;
 		}
 		single_op(ir, 0);
@@ -630,7 +667,7 @@ static inline __attribute__((always_inline)) void exec_inst(void)
  * that traps itself never gets here, where any other trap cancels the pending 
  * trace trap.
  */
-static inline __attribute__((always_inline)) void step_one(void)
+FORCE_INLINE void step_one(void)
 {
 	int tbit = 0;
 
@@ -658,6 +695,264 @@ void step(void)
 	step_one();
 }
 
+#if USE_COMPUTED_GOTO
+
+static NOINLINE void exec_inst_once(void)
+{
+	exec_inst();
+}
+
+/*
+ * executes instructions continuously using a computed-goto dispatch table
+ * indexed by the upper 10 bits of the instruction register (`ir >> 6`).
+ */
+void run_cpu(void)
+{
+	static void *dispatch_tbl[1024];
+	static int dispatch_ready;
+	void *const *dispatch;
+	uint16_t ir;
+
+	if (UNLIKELY(!dispatch_ready)) {
+		int i;
+
+		for (i = 0; i < 1024; i++) {
+			uint16_t op = (uint16_t)(i << 6);
+
+			switch (op >> 12) {
+			case GRP_MOV:  dispatch_tbl[i] = &&L_MOV;  break;
+			case GRP_CMP:  dispatch_tbl[i] = &&L_CMP;  break;
+			case GRP_BIT:  dispatch_tbl[i] = &&L_BIT;  break;
+			case GRP_BIC:  dispatch_tbl[i] = &&L_BIC;  break;
+			case GRP_BIS:  dispatch_tbl[i] = &&L_BIS;  break;
+			case GRP_ADD:  dispatch_tbl[i] = &&L_ADD;  break;
+			case GRP_MOVB: dispatch_tbl[i] = &&L_MOVB; break;
+			case GRP_CMPB: dispatch_tbl[i] = &&L_CMPB; break;
+			case GRP_BITB: dispatch_tbl[i] = &&L_BITB; break;
+			case GRP_BICB: dispatch_tbl[i] = &&L_BICB; break;
+			case GRP_BISB: dispatch_tbl[i] = &&L_BISB; break;
+			case GRP_SUB:  dispatch_tbl[i] = &&L_SUB;  break;
+			case GRP_EIS:
+				switch ((op >> 9) & 7) {
+				case EIS_MUL:  dispatch_tbl[i] = &&L_MUL;  break;
+				case EIS_DIV:  dispatch_tbl[i] = &&L_DIV;  break;
+				case EIS_ASH:  dispatch_tbl[i] = &&L_ASH;  break;
+				case EIS_ASHC: dispatch_tbl[i] = &&L_ASHC; break;
+				case EIS_XOR:  dispatch_tbl[i] = &&L_XOR;  break;
+				case EIS_SOB:  dispatch_tbl[i] = &&L_SOB;  break;
+				default:       dispatch_tbl[i] = &&L_ILL;  break;
+				}
+				break;
+			case GRP_FP:
+				dispatch_tbl[i] = &&L_FP;
+				break;
+			case GRP_MISC:
+				if (op < MISC_SPECIAL_LIMIT) {
+					switch (op >> 6) {
+					case MISC_GRP_SPECIAL: dispatch_tbl[i] = &&L_MISC_SPECIAL; break;
+					case MISC_GRP_JMP:     dispatch_tbl[i] = &&L_MISC_JMP;     break;
+					case MISC_GRP_RTS:     dispatch_tbl[i] = &&L_MISC_RTS;     break;
+					case MISC_GRP_SWAB:    dispatch_tbl[i] = &&L_MISC_SWAB;    break;
+					default:               dispatch_tbl[i] = &&L_ILL;          break;
+					}
+				} else if (op < BRANCH_JSR_LIMIT) {
+					switch (op & OP_LOW_MASK) {
+					case BR_BR:  dispatch_tbl[i] = &&L_BR;  break;
+					case BR_BNE: dispatch_tbl[i] = &&L_BNE; break;
+					case BR_BEQ: dispatch_tbl[i] = &&L_BEQ; break;
+					case BR_BGE: dispatch_tbl[i] = &&L_BGE; break;
+					case BR_BLT: dispatch_tbl[i] = &&L_BLT; break;
+					case BR_BGT: dispatch_tbl[i] = &&L_BGT; break;
+					default:     dispatch_tbl[i] = &&L_BLE; break;
+					}
+				} else if ((op & OP_JSR_MASK) == OP_JSR_VAL) {
+					dispatch_tbl[i] = &&L_JSR;
+				} else {
+					switch ((op >> 6) & 077) {
+					case SOP_CLR:  dispatch_tbl[i] = &&L_CLR;  break;
+					case SOP_COM:  dispatch_tbl[i] = &&L_COM;  break;
+					case SOP_INC:  dispatch_tbl[i] = &&L_INC;  break;
+					case SOP_DEC:  dispatch_tbl[i] = &&L_DEC;  break;
+					case SOP_NEG:  dispatch_tbl[i] = &&L_NEG;  break;
+					case SOP_ADC:  dispatch_tbl[i] = &&L_ADC;  break;
+					case SOP_SBC:  dispatch_tbl[i] = &&L_SBC;  break;
+					case SOP_TST:  dispatch_tbl[i] = &&L_TST;  break;
+					case SOP_ROR:  dispatch_tbl[i] = &&L_ROR;  break;
+					case SOP_ROL:  dispatch_tbl[i] = &&L_ROL;  break;
+					case SOP_ASR:  dispatch_tbl[i] = &&L_ASR;  break;
+					case SOP_ASL:  dispatch_tbl[i] = &&L_ASL;  break;
+					case SOP_MARK: dispatch_tbl[i] = &&L_MARK; break;
+					case SOP_MFPI: dispatch_tbl[i] = &&L_MFPI; break;
+					case SOP_MTPI: dispatch_tbl[i] = &&L_MTPI; break;
+					case SOP_SXT:  dispatch_tbl[i] = &&L_SXT;  break;
+					default:       dispatch_tbl[i] = &&L_ILL;  break;
+					}
+				}
+				break;
+			default:
+				switch (op & OP_LOW_MASK) {
+				case BR_BPL:  dispatch_tbl[i] = &&L_BPL;  break;
+				case BR_BMI:  dispatch_tbl[i] = &&L_BMI;  break;
+				case BR_BHI:  dispatch_tbl[i] = &&L_BHI;  break;
+				case BR_BLOS: dispatch_tbl[i] = &&L_BLOS; break;
+				case BR_BVC:  dispatch_tbl[i] = &&L_BVC;  break;
+				case BR_BVS:  dispatch_tbl[i] = &&L_BVS;  break;
+				case BR_BCC:  dispatch_tbl[i] = &&L_BCC;  break;
+				case BR_BCS:  dispatch_tbl[i] = &&L_BCS;  break;
+				case OP_EMT:  dispatch_tbl[i] = &&L_EMT;  break;
+				case OP_TRAP: dispatch_tbl[i] = &&L_TRAP; break;
+				default:
+					switch ((op >> 6) & 077) {
+					case SOP_CLR:  dispatch_tbl[i] = &&L_CLRB; break;
+					case SOP_COM:  dispatch_tbl[i] = &&L_COMB; break;
+					case SOP_INC:  dispatch_tbl[i] = &&L_INCB; break;
+					case SOP_DEC:  dispatch_tbl[i] = &&L_DECB; break;
+					case SOP_NEG:  dispatch_tbl[i] = &&L_NEGB; break;
+					case SOP_ADC:  dispatch_tbl[i] = &&L_ADCB; break;
+					case SOP_SBC:  dispatch_tbl[i] = &&L_SBCB; break;
+					case SOP_TST:  dispatch_tbl[i] = &&L_TSTB; break;
+					case SOP_ROR:  dispatch_tbl[i] = &&L_RORB; break;
+					case SOP_ROL:  dispatch_tbl[i] = &&L_ROLB; break;
+					case SOP_ASR:  dispatch_tbl[i] = &&L_ASRB; break;
+					case SOP_ASL:  dispatch_tbl[i] = &&L_ASLB; break;
+					case SOP_MFPI: dispatch_tbl[i] = &&L_MFPI; break;
+					case SOP_MTPI: dispatch_tbl[i] = &&L_MTPI; break;
+					default:       dispatch_tbl[i] = &&L_ILL;  break;
+					}
+					break;
+				}
+				break;
+			}
+		}
+		dispatch_ready = 1;
+	}
+
+	dispatch = dispatch_tbl;
+
+#define NEXT() do {                                                 \
+	if (UNLIKELY(sig_pending || prof_scale || trace || fT))         \
+		goto L_SLOW;                                                \
+	inst_pc = PC;                                                   \
+	ir = rdw(PC);                                                   \
+	PC += 2;                                                        \
+	goto *dispatch[ir >> 6];                                        \
+} while (0)
+
+	NEXT();
+
+L_SLOW:
+	if (sig_pending) check_signals();
+	if (prof_scale && ++prof_tick >= PROF_TICK_RATE) {
+		prof_tick = 0;
+		prof_sample();
+	}
+	if (trace & TR_CPU)
+		trace_cpu();
+	if (UNLIKELY(fT)) {
+		exec_inst_once();
+		trap_sig(V4_SIGTRC);
+	}
+	inst_pc = PC;
+	ir = rdw(PC);
+	PC += 2;
+	goto *dispatch[ir >> 6];
+
+	/* double-operand word instructions */
+L_MOV:  double_op(ir, OP_MOV, 0); NEXT();
+L_CMP:  double_op(ir, OP_CMP, 0); NEXT();
+L_BIT:  double_op(ir, OP_BIT, 0); NEXT();
+L_BIC:  double_op(ir, OP_BIC, 0); NEXT();
+L_BIS:  double_op(ir, OP_BIS, 0); NEXT();
+L_ADD:  double_op(ir, OP_ADD, 0); NEXT();
+
+	/* double-operand byte instructions and SUB */
+L_MOVB: double_op(ir, OP_MOV, 1); NEXT();
+L_CMPB: double_op(ir, OP_CMP, 1); NEXT();
+L_BITB: double_op(ir, OP_BIT, 1); NEXT();
+L_BICB: double_op(ir, OP_BIC, 1); NEXT();
+L_BISB: double_op(ir, OP_BIS, 1); NEXT();
+L_SUB:  double_op(ir, OP_ADD, 1); NEXT();
+
+	/* EIS instructions */
+L_MUL:  eis_op_exec(ir, EIS_MUL);  NEXT();
+L_DIV:  eis_op_exec(ir, EIS_DIV);  NEXT();
+L_ASH:  eis_op_exec(ir, EIS_ASH);  NEXT();
+L_ASHC: eis_op_exec(ir, EIS_ASHC); NEXT();
+L_XOR:  eis_op_exec(ir, EIS_XOR);  NEXT();
+L_SOB:  eis_op_exec(ir, EIS_SOB);  NEXT();
+
+	/* floating-point instructions */
+L_FP:   fstep(ir); NEXT();
+
+	/* miscellaneous instructions */
+L_MISC_SPECIAL: misc_op_exec(ir, MISC_GRP_SPECIAL); NEXT();
+L_MISC_JMP:     misc_op_exec(ir, MISC_GRP_JMP);     NEXT();
+L_MISC_RTS:     misc_op_exec(ir, MISC_GRP_RTS);     NEXT();
+L_MISC_SWAB:    misc_op_exec(ir, MISC_GRP_SWAB);    NEXT();
+
+	/* branches (000400 - 003777) */
+L_BR:   branch(1, ir);                  NEXT();
+L_BNE:  branch(!fZ, ir);                NEXT();
+L_BEQ:  branch(fZ, ir);                 NEXT();
+L_BGE:  branch(!(fN ^ fV), ir);         NEXT();
+L_BLT:  branch(fN ^ fV, ir);            NEXT();
+L_BGT:  branch(!(fZ | (fN ^ fV)), ir);  NEXT();
+L_BLE:  branch(fZ | (fN ^ fV), ir);     NEXT();
+
+	/* JSR */
+L_JSR:  jsr_op(ir); NEXT();
+
+	/* single-operand word instructions */
+L_CLR:  single_op_exec(ir, SOP_CLR,  0); NEXT();
+L_COM:  single_op_exec(ir, SOP_COM,  0); NEXT();
+L_INC:  single_op_exec(ir, SOP_INC,  0); NEXT();
+L_DEC:  single_op_exec(ir, SOP_DEC,  0); NEXT();
+L_NEG:  single_op_exec(ir, SOP_NEG,  0); NEXT();
+L_ADC:  single_op_exec(ir, SOP_ADC,  0); NEXT();
+L_SBC:  single_op_exec(ir, SOP_SBC,  0); NEXT();
+L_TST:  single_op_exec(ir, SOP_TST,  0); NEXT();
+L_ROR:  single_op_exec(ir, SOP_ROR,  0); NEXT();
+L_ROL:  single_op_exec(ir, SOP_ROL,  0); NEXT();
+L_ASR:  single_op_exec(ir, SOP_ASR,  0); NEXT();
+L_ASL:  single_op_exec(ir, SOP_ASL,  0); NEXT();
+L_MARK: single_op_exec(ir, SOP_MARK, 0); NEXT();
+L_MFPI: single_op_exec(ir, SOP_MFPI, 0); NEXT();
+L_MTPI: single_op_exec(ir, SOP_MTPI, 0); NEXT();
+L_SXT:  single_op_exec(ir, SOP_SXT,  0); NEXT();
+
+	/* branches (100000 - 103777) and traps */
+L_BPL:  branch(!fN, ir);         NEXT();
+L_BMI:  branch(fN, ir);          NEXT();
+L_BHI:  branch(!(fC | fZ), ir);  NEXT();
+L_BLOS: branch(fC | fZ, ir);     NEXT();
+L_BVC:  branch(!fV, ir);         NEXT();
+L_BVS:  branch(fV, ir);          NEXT();
+L_BCC:  branch(!fC, ir);         NEXT();
+L_BCS:  branch(fC, ir);          NEXT();
+L_TRAP: v4sys(ir & OP_TRAP_VEC_MASK); NEXT();
+
+	/* single-operand byte instructions (MFPD/MTPD share L_MFPI/L_MTPI) */
+L_CLRB: single_op_exec(ir, SOP_CLR, 1); NEXT();
+L_COMB: single_op_exec(ir, SOP_COM, 1); NEXT();
+L_INCB: single_op_exec(ir, SOP_INC, 1); NEXT();
+L_DECB: single_op_exec(ir, SOP_DEC, 1); NEXT();
+L_NEGB: single_op_exec(ir, SOP_NEG, 1); NEXT();
+L_ADCB: single_op_exec(ir, SOP_ADC, 1); NEXT();
+L_SBCB: single_op_exec(ir, SOP_SBC, 1); NEXT();
+L_TSTB: single_op_exec(ir, SOP_TST, 1); NEXT();
+L_RORB: single_op_exec(ir, SOP_ROR, 1); NEXT();
+L_ROLB: single_op_exec(ir, SOP_ROL, 1); NEXT();
+L_ASRB: single_op_exec(ir, SOP_ASR, 1); NEXT();
+L_ASLB: single_op_exec(ir, SOP_ASL, 1); NEXT();
+
+L_EMT:  trap_sig(V4_SIGEMT);
+L_ILL:  trap_sig(V4_SIGINS);
+
+#undef NEXT
+}
+
+#else
+
 /*
  * calls `step_one()` in an infinite loop.
  */
@@ -666,3 +961,5 @@ void run_cpu(void)
 	for (;;)
 		step_one();
 }
+
+#endif

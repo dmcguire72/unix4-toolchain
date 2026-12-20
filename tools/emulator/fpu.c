@@ -46,6 +46,18 @@
 #include <math.h>
 #include <string.h>
 
+#if defined(__GNUC__) || defined(__clang__)
+#define USE_COMPUTED_GOTO 1
+#define FORCE_INLINE static inline __attribute__((always_inline))
+#else
+#define USE_COMPUTED_GOTO 0
+#if defined(_MSC_VER)
+#define FORCE_INLINE static __forceinline
+#else
+#define FORCE_INLINE static inline
+#endif
+#endif
+
 uint64_t ac[FP_NUM_AC];
 uint16_t fps;
 uint16_t fec, fea;
@@ -437,7 +449,14 @@ static void int_write(int dm, int dr, int len, uint32_t x)
 
 #pragma endregion
 
-static void fstep_exec(uint16_t ir)
+enum {
+	FPK_LDFPS, FPK_STFPS, FPK_STST, FPK_CLRF, FPK_TSTF, FPK_ABSF, FPK_NEGF,
+	FPK_LDF, FPK_STF, FPK_ADDF, FPK_SUBF, FPK_MULF, FPK_DIVF, FPK_MODF,
+	FPK_CMPF, FPK_LDCDF, FPK_STCFD, FPK_LDEXP, FPK_STEXP, FPK_LDCIF,
+	FPK_STCFI, FPK_CTRL, FPK_ILL
+};
+
+FORCE_INLINE void fstep_do(uint16_t ir, int kind)
 {
 	int a = (ir >> FP_IR_AC_SHIFT) & FP_IR_AC_MASK;
 	int dm = (ir >> FP_IR_DM_SHIFT) & FP_IR_DM_MASK;
@@ -447,8 +466,8 @@ static void fstep_exec(uint16_t ir)
 	uint64_t f, s, r;
 	int v;
 
-	switch (ir & FP_OP_MASK_GROUP1) {
-	case OP_LDFPS: {
+	switch (kind) {
+	case FPK_LDFPS: {
 		uint16_t w;
 
 		getop(dm, dr, 0);
@@ -460,11 +479,11 @@ static void fstep_exec(uint16_t ir)
 		fpC = (w >> FPS_CC_C_SHIFT) & 1;
 		return;
 	}
-	case OP_STFPS:
+	case FPK_STFPS:
 		getop(dm, dr, 0);
 		store(get_fps(), 0);
 		return;
-	case OP_STST:
+	case FPK_STST:
 		if (dm == PDP11_MODE_DIRECT) {
 			R[dr] = fec;
 			return;
@@ -479,53 +498,62 @@ static void fstep_exec(uint16_t ir)
 		wrw(ea, fec);
 		wrw(ea + PDP11_WORD_SIZE, fea);
 		return;
-	case OP_CLRF:
+	case FPK_CLRF:
 		if (!fp_getea(dm, dr, lenf)) return;
 		fp_write(lenf, 0);
 		fp_setcc(0, 0);
 		return;
-	case OP_TSTF:
+	case FPK_TSTF:
 		if (!fp_getea(dm, dr, lenf) || !fp_read(lenf, &s)) return;
 		fp_setcc(s, 0);
 		return;
-	case OP_ABSF: case OP_NEGF:
+	case FPK_ABSF:
 		if (!fp_getea(dm, dr, lenf) || !fp_read(lenf, &s)) return;
 		if (f_exp(s) == 0) s = 0;
-		else if (ir & FP_IR_NEG_BIT) s ^= FP_SIGN;
 		else s &= ~FP_SIGN;
 		fp_write(lenf, s);
 		fp_setcc(s, 0);
 		return;
-	}
-
-	switch (ir & FP_OP_MASK_GROUP2) {
-	case OP_LDF:
+	case FPK_NEGF:
+		if (!fp_getea(dm, dr, lenf) || !fp_read(lenf, &s)) return;
+		if (f_exp(s) == 0) s = 0;
+		else s ^= FP_SIGN;
+		fp_write(lenf, s);
+		fp_setcc(s, 0);
+		return;
+	case FPK_LDF:
 		if (!fp_getea(dm, dr, lenf) || !fp_read(lenf, &s)) return;
 		acput(a, s);
 		fp_setcc(s, 0);
 		return;
-	case OP_STF:
+	case FPK_STF:
 		f = acget(a);
 		if (!fp_getea(dm, dr, lenf)) return;
 		fp_write(lenf, f);
 		return;
-	case OP_ADDF: case OP_SUBF:
+	case FPK_ADDF:
 		if (!fp_getea(dm, dr, lenf) || !fp_read(lenf, &s)) return;
 		f = acget(a);
-		if ((ir & FP_OP_MASK_GROUP2) == OP_SUBF && f_exp(s) != 0)
-			s ^= FP_SIGN;
 		v = fp_add(&f, s);
 		acput(a, f);
 		fp_setcc(f, v);
 		return;
-	case OP_MULF:
+	case FPK_SUBF:
+		if (!fp_getea(dm, dr, lenf) || !fp_read(lenf, &s)) return;
+		f = acget(a);
+		if (f_exp(s) != 0) s ^= FP_SIGN;
+		v = fp_add(&f, s);
+		acput(a, f);
+		fp_setcc(f, v);
+		return;
+	case FPK_MULF:
 		if (!fp_getea(dm, dr, lenf) || !fp_read(lenf, &s)) return;
 		f = acget(a);
 		v = fp_mul(&f, s);
 		acput(a, f);
 		fp_setcc(f, v);
 		return;
-	case OP_DIVF:
+	case FPK_DIVF:
 		if (!fp_getea(dm, dr, lenf) || !fp_read(lenf, &s)) return;
 		if (f_exp(s) == 0) {
 			fp_raise(FEC_DZRO);
@@ -536,7 +564,7 @@ static void fstep_exec(uint16_t ir)
 		acput(a, f);
 		fp_setcc(f, v);
 		return;
-	case OP_MODF:
+	case FPK_MODF:
 		if (!fp_getea(dm, dr, lenf) || !fp_read(lenf, &s)) return;
 		f = acget(a);
 		v = fp_mod(&f, s, &r);
@@ -544,7 +572,7 @@ static void fstep_exec(uint16_t ir)
 		acput(a, r);
 		fp_setcc(r, v);
 		return;
-	case OP_CMPF:
+	case FPK_CMPF:
 		if (!fp_getea(dm, dr, lenf) || !fp_read(lenf, &s)) return;
 		f = f_clean(acget(a));
 		s = f_clean(s);
@@ -560,7 +588,7 @@ static void fstep_exec(uint16_t ir)
 				fpN ^= 1;
 		}
 		return;
-	case OP_LDCDF:
+	case FPK_LDCDF:
 		if (!fp_getea(dm, dr, lenc) || !fp_read(lenc, &s)) return;
 		s = f_clean(s);
 		v = 0;
@@ -568,7 +596,7 @@ static void fstep_exec(uint16_t ir)
 		acput(a, s);
 		fp_setcc(s, v);
 		return;
-	case OP_STCFD:
+	case FPK_STCFD:
 		f = f_clean(acget(a));
 		v = 0;
 		if ((fps & (FPS_FD | FPS_FT)) == FPS_FD) v = fp_round_sng(&f);
@@ -576,7 +604,7 @@ static void fstep_exec(uint16_t ir)
 		fp_write(lenc, f);
 		fp_setcc(f, v);
 		return;
-	case OP_LDEXP: {
+	case FPK_LDEXP: {
 		uint16_t e;
 
 		getop(dm, dr, 0);
@@ -596,7 +624,7 @@ static void fstep_exec(uint16_t ir)
 		fp_setcc(f, v);
 		return;
 	}
-	case OP_STEXP: {
+	case FPK_STEXP: {
 		uint16_t e = (f_exp(ac[a]) - FP_BIAS) & 0177777;
 
 		fpN = e >> 15;
@@ -606,7 +634,7 @@ static void fstep_exec(uint16_t ir)
 		store(e, 0);
 		return;
 	}
-	case OP_LDCIF: {
+	case FPK_LDCIF: {
 		int len = LNG ? INT_LONG_BYTES : INT_SHORT_BYTES;
 		uint32_t x = int_read(dm, dr, len);
 		int sign, e, i;
@@ -625,7 +653,7 @@ static void fstep_exec(uint16_t ir)
 		fp_setcc(f, 0);
 		return;
 	}
-	case OP_STCFI: {
+	case FPK_STCFI: {
 		int len = LNG ? INT_LONG_BYTES : INT_SHORT_BYTES;
 		int sign = (ac[a] & FP_SIGN) != 0, e = f_exp(ac[a]);
 		int top = LNG ? FP_BIAS + 32 : FP_BIAS + 16;
@@ -655,17 +683,138 @@ static void fstep_exec(uint16_t ir)
 		int_write(dm, dr, len, x);
 		return;
 	}
+	case FPK_CTRL:
+		switch (ir) {
+		case OP_CFCC: fN = fpN; fZ = fpZ; fV = fpV; fC = fpC; return;
+		case OP_SETF: fps &= ~FPS_FD; return;
+		case OP_SETI: fps &= ~FPS_FL; return;
+		case OP_SETD: fps |= FPS_FD; return;
+		case OP_SETL: fps |= FPS_FL; return;
+		}
+		fp_raise(FEC_OP);
+		return;
+	case FPK_ILL:
+		fp_raise(FEC_OP);
+		return;
+	}
+}
+
+#if USE_COMPUTED_GOTO
+
+static void fstep_exec(uint16_t ir)
+{
+	static void *dispatch_tbl[64];
+
+	if (UNLIKELY(!dispatch_tbl[0])) {
+		int i;
+
+		for (i = 0; i < 64; i++) {
+			uint16_t op = (uint16_t)(((unsigned)OP_CFCC & ~0x0fffu) |
+			                         ((unsigned)i << 6));
+
+			switch (op & FP_OP_MASK_GROUP1) {
+			case OP_LDFPS: dispatch_tbl[i] = &&L_LDFPS; continue;
+			case OP_STFPS: dispatch_tbl[i] = &&L_STFPS; continue;
+			case OP_STST:  dispatch_tbl[i] = &&L_STST;  continue;
+			case OP_CLRF:  dispatch_tbl[i] = &&L_CLRF;  continue;
+			case OP_TSTF:  dispatch_tbl[i] = &&L_TSTF;  continue;
+			case OP_ABSF:
+			case OP_NEGF:
+				dispatch_tbl[i] = (op & FP_IR_NEG_BIT) ? &&L_NEGF : &&L_ABSF;
+				continue;
+			}
+
+			switch (op & FP_OP_MASK_GROUP2) {
+			case OP_LDF:   dispatch_tbl[i] = &&L_LDF;   continue;
+			case OP_STF:   dispatch_tbl[i] = &&L_STF;   continue;
+			case OP_ADDF:  dispatch_tbl[i] = &&L_ADDF;  continue;
+			case OP_SUBF:  dispatch_tbl[i] = &&L_SUBF;  continue;
+			case OP_MULF:  dispatch_tbl[i] = &&L_MULF;  continue;
+			case OP_DIVF:  dispatch_tbl[i] = &&L_DIVF;  continue;
+			case OP_MODF:  dispatch_tbl[i] = &&L_MODF;  continue;
+			case OP_CMPF:  dispatch_tbl[i] = &&L_CMPF;  continue;
+			case OP_LDCDF: dispatch_tbl[i] = &&L_LDCDF; continue;
+			case OP_STCFD: dispatch_tbl[i] = &&L_STCFD; continue;
+			case OP_LDEXP: dispatch_tbl[i] = &&L_LDEXP; continue;
+			case OP_STEXP: dispatch_tbl[i] = &&L_STEXP; continue;
+			case OP_LDCIF: dispatch_tbl[i] = &&L_LDCIF; continue;
+			case OP_STCFI: dispatch_tbl[i] = &&L_STCFI; continue;
+			}
+
+			if (op == (uint16_t)((unsigned)OP_CFCC & ~0x3fu) ||
+			    op == (uint16_t)((unsigned)OP_SETF & ~0x3fu) ||
+			    op == (uint16_t)((unsigned)OP_SETI & ~0x3fu) ||
+			    op == (uint16_t)((unsigned)OP_SETD & ~0x3fu) ||
+			    op == (uint16_t)((unsigned)OP_SETL & ~0x3fu))
+				dispatch_tbl[i] = &&L_CTRL;
+			else
+				dispatch_tbl[i] = &&L_ILL;
+		}
 	}
 
-	switch (ir) {
-	case OP_CFCC: fN = fpN; fZ = fpZ; fV = fpV; fC = fpC; return;
-	case OP_SETF: fps &= ~FPS_FD; return;
-	case OP_SETI: fps &= ~FPS_FL; return;
-	case OP_SETD: fps |= FPS_FD; return;
-	case OP_SETL: fps |= FPS_FL; return;
-	}
-	fp_raise(FEC_OP);
+	goto *dispatch_tbl[(ir >> 6) & 077];
+
+L_LDFPS: fstep_do(ir, FPK_LDFPS); return;
+L_STFPS: fstep_do(ir, FPK_STFPS); return;
+L_STST:  fstep_do(ir, FPK_STST);  return;
+L_CLRF:  fstep_do(ir, FPK_CLRF);  return;
+L_TSTF:  fstep_do(ir, FPK_TSTF);  return;
+L_ABSF:  fstep_do(ir, FPK_ABSF);  return;
+L_NEGF:  fstep_do(ir, FPK_NEGF);  return;
+L_LDF:   fstep_do(ir, FPK_LDF);   return;
+L_STF:   fstep_do(ir, FPK_STF);   return;
+L_ADDF:  fstep_do(ir, FPK_ADDF);  return;
+L_SUBF:  fstep_do(ir, FPK_SUBF);  return;
+L_MULF:  fstep_do(ir, FPK_MULF);  return;
+L_DIVF:  fstep_do(ir, FPK_DIVF);  return;
+L_MODF:  fstep_do(ir, FPK_MODF);  return;
+L_CMPF:  fstep_do(ir, FPK_CMPF);  return;
+L_LDCDF: fstep_do(ir, FPK_LDCDF); return;
+L_STCFD: fstep_do(ir, FPK_STCFD); return;
+L_LDEXP: fstep_do(ir, FPK_LDEXP); return;
+L_STEXP: fstep_do(ir, FPK_STEXP); return;
+L_LDCIF: fstep_do(ir, FPK_LDCIF); return;
+L_STCFI: fstep_do(ir, FPK_STCFI); return;
+L_CTRL:  fstep_do(ir, FPK_CTRL);  return;
+L_ILL:   fstep_do(ir, FPK_ILL);   return;
 }
+
+#else
+
+static void fstep_exec(uint16_t ir)
+{
+	switch (ir & FP_OP_MASK_GROUP1) {
+	case OP_LDFPS: fstep_do(ir, FPK_LDFPS); return;
+	case OP_STFPS: fstep_do(ir, FPK_STFPS); return;
+	case OP_STST:  fstep_do(ir, FPK_STST);  return;
+	case OP_CLRF:  fstep_do(ir, FPK_CLRF);  return;
+	case OP_TSTF:  fstep_do(ir, FPK_TSTF);  return;
+	case OP_ABSF: case OP_NEGF:
+		fstep_do(ir, (ir & FP_IR_NEG_BIT) ? FPK_NEGF : FPK_ABSF);
+		return;
+	}
+
+	switch (ir & FP_OP_MASK_GROUP2) {
+	case OP_LDF:   fstep_do(ir, FPK_LDF);   return;
+	case OP_STF:   fstep_do(ir, FPK_STF);   return;
+	case OP_ADDF:  fstep_do(ir, FPK_ADDF);  return;
+	case OP_SUBF:  fstep_do(ir, FPK_SUBF);  return;
+	case OP_MULF:  fstep_do(ir, FPK_MULF);  return;
+	case OP_DIVF:  fstep_do(ir, FPK_DIVF);  return;
+	case OP_MODF:  fstep_do(ir, FPK_MODF);  return;
+	case OP_CMPF:  fstep_do(ir, FPK_CMPF);  return;
+	case OP_LDCDF: fstep_do(ir, FPK_LDCDF); return;
+	case OP_STCFD: fstep_do(ir, FPK_STCFD); return;
+	case OP_LDEXP: fstep_do(ir, FPK_LDEXP); return;
+	case OP_STEXP: fstep_do(ir, FPK_STEXP); return;
+	case OP_LDCIF: fstep_do(ir, FPK_LDCIF); return;
+	case OP_STCFI: fstep_do(ir, FPK_STCFI); return;
+	}
+
+	fstep_do(ir, FPK_CTRL);
+}
+
+#endif
 
 static void fstep_traced(uint16_t ir)
 {
