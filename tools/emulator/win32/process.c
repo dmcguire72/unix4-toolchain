@@ -43,7 +43,10 @@ struct fstate {
 	char     cwd[GPATH_MAX];
 	char     trace_path[1024];
 	char     img_path[HPATH_UTF8];
-	int32_t  nobj;
+    int32_t  img_argc;
+    uint32_t img_argv_len, img_argv_off;
+    int32_t  nobj;
+
 	struct fobj obj[V4_NOFILE];
 	int32_t  fdmap[V4_NOFILE];
 	uint8_t  mem[V4_MEM_LOGICAL];
@@ -155,6 +158,13 @@ int do_fork(void)
 			if (gfd[i]->kind == GF_MEM) extra += gfd[i]->len;
 		}
 	}
+
+	if (img.argv && img.argv_len > 0) {
+		if (extra > UINT32_MAX - total ||
+		    img.argv_len > UINT32_MAX - total - extra)
+			return V4_E2BIG;
+		extra += (uint32_t)img.argv_len;
+	}
 	total += extra;
 
 	map = CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE, 0, total, NULL);
@@ -213,6 +223,19 @@ int do_fork(void)
 			ninh = add_handle(inh, ninh, f->h);
 		}
 	}
+	
+	s->img_argc = img.argc;
+
+	if (img.argv && img.argv_len > 0) {
+		s->img_argv_len = (uint32_t)img.argv_len;
+		s->img_argv_off = extra;
+		memcpy((uint8_t *)s + extra, img.argv, img.argv_len);
+		extra += (uint32_t)img.argv_len;
+	} else {
+		s->img_argv_len = 0;
+		s->img_argv_off = 0;
+	}
+
 	for (i = 0; i < V4_NOFILE; i++) {
 		s->fdmap[i] = -1;
 		for (j = 0; gfd[i] && j < nobj; j++)
@@ -315,6 +338,23 @@ int fork_child_main(const wchar_t *arg)
 	img.bs = s->img_bs; img.initial_sp = s->img_sp;
 	img.dbase = s->img_dbase; img.image_end = s->img_end;
 	img.path = s->img_path[0] ? strdup(s->img_path) : NULL;
+	img.argc = s->img_argc;
+
+	if (s->img_argv_len > 0 &&
+	    s->img_argv_off <= s->total &&
+	    s->img_argv_len <= s->total - s->img_argv_off) {
+		img.argv = malloc(s->img_argv_len);
+		if (img.argv) {
+			memcpy(img.argv, (uint8_t *)s + s->img_argv_off, s->img_argv_len);
+			img.argv_len = s->img_argv_len;
+		} else {
+			img.argc = 0;
+			img.argv_len = 0;
+		}
+	} else {
+		img.argc = 0;
+		img.argv_len = 0;
+	}
 
 	for (i = 0; i < s->nobj && i < V4_NOFILE; i++) {
 		struct fobj *o = &s->obj[i];
