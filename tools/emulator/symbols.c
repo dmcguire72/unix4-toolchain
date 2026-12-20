@@ -176,25 +176,107 @@ int sym_lookup(const char *name, uint16_t *v)
 	return sym_value(name, v);
 }
 
+static int is_jsr_pc_4byte(uint16_t inst)
+{
+    int mode = (inst >> 3) & 7;
+    int reg = inst & 7;
+    if ((inst & ~077) != 04700)
+        return 0;
+    return mode == 6 || mode == 7 || (reg == 7 && (mode == 2 || mode == 3));
+}
+
+static int is_jsr_pc_2byte(uint16_t inst)
+{
+    int mode = (inst >> 3) & 7;
+    int reg = inst & 7;
+    if ((inst & ~077) != 04700)
+        return 0;
+    return mode >= 1 && mode <= 5 && reg != 7;
+}
+
 int call_target(uint16_t inst, uint16_t ret)
 {
-	if (inst != 04737 && (inst & ~077) != 04700)
-		return -1;
-	return (uint16_t)((inst == 04767 ? ret : 0) + peek(ret - 2));
+    uint16_t t;
+    if ((ret & 1) || ret < 2 || !mem_u_ok((uint16_t)(ret - 2), 2, 0))
+        return -1;
+    switch (inst) {
+    case 04767:
+        t = (uint16_t)(ret + peek((uint16_t)(ret - 2)));
+        break;
+    case 04737:
+        t = peek((uint16_t)(ret - 2));
+        break;
+    case 04777: { 
+        uint16_t ptr = (uint16_t)(ret + peek((uint16_t)(ret - 2)));
+        if ((ptr & 1) || !mem_u_ok(ptr, 2, 0))
+            return -1;
+        t = peek(ptr);
+        break;
+    }
+    case 04727:
+        t = (uint16_t)(ret - 2);
+        break;
+    default:
+        return -1;
+    }
+    if ((t & 1) || !mem_u_ok(t, 2, 0))
+        return -1;
+    return t;
+}
+
+static int call_site(uint16_t ret, uint16_t *inst_out, uint16_t *target_out)
+{
+    uint16_t inst;
+    if ((ret & 1) || ret < 2)
+        return 0;
+    if (ret >= 4 && mem_u_ok((uint16_t)(ret - 4), 4, 0)) {
+        inst = peek((uint16_t)(ret - 4));
+        if (is_jsr_pc_4byte(inst)) {
+            if (inst == 04767 || inst == 04737 || inst == 04727) {
+                int t = call_target(inst, ret);
+                if (t >= 0) {
+                    if (inst_out) *inst_out = inst;
+                    if (target_out) *target_out = (uint16_t)t;
+                    return 2;
+                }
+            } else if (inst == 04777) {
+                int t = call_target(inst, ret);
+                if (inst_out) *inst_out = inst;
+                if (t >= 0) {
+                    if (target_out) *target_out = (uint16_t)t;
+                    return 2;
+                }
+                return 1;
+            } else {
+                if (inst_out) *inst_out = inst;
+                return 1;
+            }
+        }
+    }
+    if (mem_u_ok((uint16_t)(ret - 2), 2, 0)) {
+        inst = peek((uint16_t)(ret - 2));
+        if (is_jsr_pc_2byte(inst)) {
+            if (inst_out) *inst_out = inst;
+            return 1;
+        }
+    }
+    return 0;
 }
 
 int call_nargs(uint16_t inst, uint16_t ret)
 {
-	int narg = inst == 04737 ? 1 : 0;
-	uint16_t next = peek(ret);
-
-	if (next == 05726)			/* tst (sp)+ */
-		return narg + 1;
-	if (next == 022626)			/* cmp (sp)+,(sp)+ */
-		return narg + 2;
-	if (next == 062706)			/* add $n,sp */
-		return narg + peek(ret + 2) / 2;
-	return narg;
+    uint16_t next;
+    (void)inst;
+    if ((ret & 1) || !mem_u_ok(ret, 2, 0))
+        return 0;
+    next = peek(ret);
+    if (next == 05726)
+        return 1;
+    if (next == 022626)
+        return 2;
+    if (next == 062706 && mem_u_ok((uint16_t)(ret + 2), 2, 0))
+        return peek((uint16_t)(ret + 2)) / 2;
+    return 0;
 }
 
 void sym_target_name(uint16_t target, char *out, size_t n)
@@ -273,76 +355,67 @@ static void fmt_args(char *out, size_t n, uint16_t argp, int narg)
 
 static int frame_ok(uint16_t r5)
 {
-	uint16_t ret;
-
-	if ((r5 & 1) || r5 < SP)
-		return 0;
-	ret = peek(r5 + 2);
-	return call_target(peek(ret - 4), ret) >= 0;
+    if ((r5 & 1) || r5 < SP || !mem_u_ok(r5, 4, 0))
+        return 0;
+    return call_site(peek((uint16_t)(r5 + 2)), NULL, NULL) != 0;
 }
 
 void backtrace_walk(void (*emit)(const char *line))
 {
-	char line[512], tgt[64], args[400], where[64], at[80];
-	uint16_t pc = PC, r5 = R[5], sv;
-	int frame = 0, first = 1;
-	unsigned off;
-
-	if (!frame_ok(r5) && sym_value("savr5", &sv) && peek(sv))
-		r5 = peek(sv);
-
-	sym_describe(pc, where, sizeof where);
-	snprintf(at, sizeof at, "pc=%06o%s%s%s", pc,
-	    where[0] ? " <" : "", where, where[0] ? ">" : "");
-
-	
-	int t = frame_ok(r5) ?
-	    call_target(peek(peek(r5 + 2) - 4), peek(r5 + 2)) : -1;
-	const char *cur = sym_nearest(pc, &off);
-	const char *fn = t < 0 ? NULL : sym_exact((uint16_t)t);
-
-	if (t < 0 || (cur && fn && strcmp(cur, fn))) {
-		snprintf(line, sizeof line, "  #%-2d %s [no C frame]",
-		    frame++, at);
-		emit(line);
-	}
-
-	while (frame < MAX_FRAMES) {
-		uint16_t ret, inst, savedr5;
-		int t, narg;
-
-		if ((r5 & 1) || r5 < SP)
-			break;
-		ret = peek(r5 + 2);
-		inst = peek(ret - 4);
-		t = call_target(inst, ret);
-		if (t < 0) {
-			if (first)
-				break;
-			snprintf(line, sizeof line,
-			    "  #%-2d ??? (return pc=%06o is not after a call)",
-			    frame++, ret);
-			emit(line);
-			break;
-		}
-		narg = call_nargs(inst, ret);
-		sym_target_name((uint16_t)t, tgt, sizeof tgt);
-		fmt_args(args, sizeof args, r5 + 4, narg);
-		snprintf(line, sizeof line, "  #%-2d %s(%s)  at %s", frame++,
-		    tgt, args, at);
-		emit(line);
-		first = 0;
-
-		sym_describe(ret, where, sizeof where);
-		snprintf(at, sizeof at, "pc=%06o%s%s%s", ret,
-		    where[0] ? " <" : "", where, where[0] ? ">" : "");
-		savedr5 = peek(r5);
-		if (savedr5 == 0 || savedr5 <= r5)
-			break;
-		r5 = savedr5;
-	}
-	if (frame == 0) {
-		snprintf(line, sizeof line, "  (no stack frames found)");
-		emit(line);
-	}
+    char line[512], tgt[64], args[400], where[64], at[80];
+    uint16_t pc = PC, r5 = R[5], sv, target = 0;
+    int frame = 0, first = 1, kind;
+    unsigned off;
+    if (!frame_ok(r5) && sym_value("savr5", &sv) && mem_u_ok(sv, 2, 0) && peek(sv))
+        r5 = peek(sv);
+    sym_describe(pc, where, sizeof where);
+    snprintf(at, sizeof at, "pc=%06o%s%s%s", pc,
+        where[0] ? " <" : "", where, where[0] ? ">" : "");
+    kind = frame_ok(r5) ?
+        call_site(peek((uint16_t)(r5 + 2)), NULL, &target) : 0;
+    const char *cur = sym_nearest(pc, &off);
+    const char *fn = (kind == 2) ? sym_exact(target) : NULL;
+    if (kind == 0 || (cur && fn && strcmp(cur, fn))) {
+        snprintf(line, sizeof line, "  #%-2d %s [no C frame]",
+            frame++, at);
+        emit(line);
+    }
+    while (frame < MAX_FRAMES) {
+        uint16_t ret, inst = 0, savedr5;
+        int narg;
+        if ((r5 & 1) || r5 < SP || !mem_u_ok(r5, 4, 0))
+            break;
+        ret = peek((uint16_t)(r5 + 2));
+        kind = call_site(ret, &inst, &target);
+        if (kind == 0) {
+            if (first)
+                break;
+            snprintf(line, sizeof line,
+                "  #%-2d ??? (return pc=%06o is not after a call)",
+                frame++, ret);
+            emit(line);
+            break;
+        }
+        narg = call_nargs(inst, ret);
+        if (kind == 2)
+            sym_target_name(target, tgt, sizeof tgt);
+        else
+            snprintf(tgt, sizeof tgt, "<indirect>");
+        fmt_args(args, sizeof args, (uint16_t)(r5 + 4), narg);
+        snprintf(line, sizeof line, "  #%-2d %s(%s)  at %s", frame++,
+            tgt, args, at);
+        emit(line);
+        first = 0;
+        sym_describe(ret, where, sizeof where);
+        snprintf(at, sizeof at, "pc=%06o%s%s%s", ret,
+            where[0] ? " <" : "", where, where[0] ? ">" : "");
+        savedr5 = peek(r5);
+        if (savedr5 == 0 || savedr5 <= r5)
+            break;
+        r5 = savedr5;
+    }
+    if (frame == 0) {
+        snprintf(line, sizeof line, "  (no stack frames found)");
+        emit(line);
+    }
 }
