@@ -24,7 +24,7 @@ s_payload()
     dataA[off++] = op2(INST_MOV, EA_IMM, EA_PUSH);
     dataA[off++] = dataB;
     e_pcall(dataA, &off, free);
-    e_sysexit(dataA, &off, 42);
+    e_sysexit(dataA, &off, 0);
 }
 
 a()
@@ -35,7 +35,7 @@ a()
 
 b()
 {
-    target();
+    d();
 }
 
 c()
@@ -43,20 +43,20 @@ c()
     int off;
     off = 0;
     e_payload(b, &off, dataA);
-    target();
+    d();
 }
 
-target()
+d()
 {
     int off;
     off = 0; e_payload(a, &off, dataB);
     off = 0; e_payload(b, &off, c);
-    off = 0; e_payload(target, &off, a);
+    off = 0; e_payload(d, &off, a);
     b();
 }
 
 main()
 {
     a();
-    return 0;
+    exit(1);
 }
