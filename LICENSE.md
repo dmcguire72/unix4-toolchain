@@ -40,9 +40,15 @@ POSSIBILITY OF SUCH DAMAGE.
 * UNIX is a registered trademark of The Open Group in the US and other countries.
 ```
 
-FPU Code:
+Emulator FPU / CPU:
 
-See: https://github.com/open-simh/simh/blob/master/PDP11/pdp11_fp.c
+The FPU code is taken from Open-SIMH at [open-simh/simh/PDP11/pdp11_fp.c](https://github.com/open-simh/simh/blob/master/PDP11/pdp11_fp.c).
+The condition-code and operand-ordering behaviour of the CPU instructions in
+`tools/emulator/cpu.c` (e.g. DIV/ASH/ASHC/XOR/JSR) was verified against, and
+in small parts follows the outline of Open-SIMH's PDP-11 11/45 CPU
+implementation at [open-simh/simh/PDP11/pdp11_cpu.c](https://github.com/open-simh/simh/blob/master/PDP11/pdp11_cpu.c).
+
+Both are licensed under the same additional license:
 
 ```
 Copyright (c) 1993-2015, Robert M Supnik
