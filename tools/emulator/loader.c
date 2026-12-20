@@ -117,6 +117,6 @@ int load_image_fp(FILE *f, const char *path, int argc, char **argv)
 	exec_reset_signals();
 	fp_reset();
 	prof_scale = 0;
-	fN = fZ = fV = fC = 0;
+	fN = fZ = fV = fC = fT = 0;
 	return 0;
 }

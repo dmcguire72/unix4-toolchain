@@ -34,10 +34,11 @@ extern uint16_t R[8];
 #define SP R[6]
 #define PC R[7]
 extern int fN, fZ, fV, fC;
+extern int fT;
 
 static inline uint16_t get_ps(void)
 {
-	return 0170000 | fN << 3 | fZ << 2 | fV << 1 | fC;
+	return 0170000 | fT << 4 | fN << 3 | fZ << 2 | fV << 1 | fC;
 }
 
 static inline void set_ps_cc(uint16_t ps)
@@ -46,6 +47,12 @@ static inline void set_ps_cc(uint16_t ps)
 	fV = (ps >> 1) & 1;
 	fZ = (ps >> 2) & 1;
 	fN = (ps >> 3) & 1;
+}
+
+static inline void set_ps_user(uint16_t ps)
+{
+	set_ps_cc(ps);
+	fT = (ps >> 4) & 1;
 }
 
 static inline void nz(uint16_t v, int byte)
@@ -180,7 +187,7 @@ static inline void getops(int mode, int reg, int size)
 	case 0: regdst = reg; return;
 	case 1: ea = R[reg]; return;
 	case 2: ea = R[reg]; R[reg] += inc; return;
-	case 3: ea = rdw(R[reg]); R[reg] += 2; return;
+	case 3: ea = R[reg]; R[reg] += 2; ea = rdw(ea); return;
 	case 4: R[reg] -= inc; ea = R[reg]; return;
 	case 5: R[reg] -= 2; ea = rdw(R[reg]); return;
 	case 6: x = rdw(PC); PC += 2; ea = R[reg] + x; return;

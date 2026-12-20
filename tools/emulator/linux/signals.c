@@ -151,6 +151,7 @@ static inline void deliver(int g)
 		sigtab[g] = 0;
 		SP -= 2; wrw(SP, old_ps);
 		SP -= 2; wrw(SP, old_pc);
+		fT = 0;
 		PC = h;
 		return;
 	}

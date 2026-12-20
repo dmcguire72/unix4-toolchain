@@ -3,6 +3,7 @@
 uint8_t mem[V4_MEM_LOGICAL];
 uint16_t R[8];
 int fN, fZ, fV, fC;
+int fT;
 int stop_at_exec;
 uint16_t sigtab[64];
 int trace;

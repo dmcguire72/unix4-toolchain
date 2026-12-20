@@ -50,7 +50,7 @@ uint32_t opaddr(int mode, int reg, int size)
 	case 0: return REGBIT | reg;
 	case 1: return R[reg];
 	case 2: a = R[reg]; R[reg] += inc; return a;
-	case 3: a = rdw(R[reg]); R[reg] += 2; return a;
+	case 3: a = R[reg]; R[reg] += 2; return rdw(a);
 	case 4: R[reg] -= inc; return R[reg];
 	case 5: R[reg] -= 2; return rdw(R[reg]);
 	case 6: x = rdw(PC); PC += 2; return (uint16_t)(R[reg] + x);
@@ -224,21 +224,23 @@ static void eis_op(uint16_t ir)
 
 		da = opaddr(dm, dr, 2);
 		sv = ldv(da, 0);
+		dv = (int32_t)((uint32_t)R[rg] << 16 | R[rg | 1]);
 		if (sv == 0) {
-			fN = 0; fZ = 0; fV = 1; fC = 1;
+			fN = 0; fZ = 1; fV = 1; fC = 1;
 			return;
 		}
-		dv = (int32_t)((uint32_t)R[rg] << 16 | R[rg | 1]);
+		if (dv == INT32_MIN && sv == -1) {
+			fN = 0; fZ = 0; fV = 1; fC = 0;
+			return;
+		}
 		q = dv / sv;
+		fN = q < 0;
 		if (q > 32767 || q < -32768) {
-			fV = 1; fC = 0;
-			fN = dv < 0;
-			fZ = 0;
+			fV = 1; fZ = 0; fC = 0;
 			return;
 		}
 		R[rg] = (uint16_t)q;
 		R[rg | 1] = (uint16_t)(dv % sv);
-		fN = q < 0;
 		fZ = q == 0;
 		fV = 0;
 		fC = 0;
@@ -246,10 +248,11 @@ static void eis_op(uint16_t ir)
 	}
 	case EIS_ASH: {
 		int n, k;
-		int16_t v = R[rg], cur;
+		int16_t v, cur;
 
 		da = opaddr(dm, dr, 2);
 		n = ldv(da, 0) & 077;
+		v = R[rg];
 		if (n & 040) n -= 64;
 		fV = fC = 0;
 		cur = v;
@@ -271,10 +274,11 @@ static void eis_op(uint16_t ir)
 	}
 	case EIS_ASHC: {
 		int n, k;
-		int32_t v = (int32_t)((uint32_t)R[rg] << 16 | R[rg | 1]), cur;
+		int32_t v, cur;
 
 		da = opaddr(dm, dr, 2);
 		n = ldv(da, 0) & 077;
+		v = (int32_t)((uint32_t)R[rg] << 16 | R[rg | 1]);
 		if (n & 040) n -= 64;
 		fV = fC = 0;
 		cur = v;
@@ -297,9 +301,10 @@ static void eis_op(uint16_t ir)
 		return;
 	}
 	case EIS_XOR:
+		s = R[rg];
 		da = opaddr(dm, dr, 2);
 		d = ldv(da, 0);
-		r = d ^ R[rg];
+		r = d ^ s;
 		nz(r, 0);
 		fV = 0;
 		stv(da, r, 0);
@@ -328,8 +333,8 @@ void single_op(uint16_t ir, int byte)
 	switch ((ir >> 6) & 077) {
 	case SOP_CLR:
 		da = opaddr(dm, dr, byte ? 1 : 2);
-		stv(da, 0, byte);
 		fN = 0; fZ = 1; fV = fC = 0;
+		stv(da, 0, byte);
 		return;
 	case SOP_COM:
 		da = opaddr(dm, dr, byte ? 1 : 2);
@@ -438,12 +443,8 @@ void single_op(uint16_t ir, int byte)
 			R[5] = pop();
 			return;
 		}
-		/* MTPS */
-		da = opaddr(dm, dr, 1);
-		set_ps_cc(ldv(da, 1));
-		return;
+		break;
 	case SOP_MFPI:
-		if (byte) break;
 		da = opaddr(dm, dr, 2);
 		v = ldv(da, 0);
 		push(v);
@@ -451,32 +452,22 @@ void single_op(uint16_t ir, int byte)
 		fV = 0;
 		return;
 	case SOP_MTPI:
-		if (byte) break;
 		v = pop();
 		da = opaddr(dm, dr, 2);
-		stv(da, v, 0);
 		nz(v, 0);
 		fV = 0;
+		stv(da, v, 0);
 		return;
 	case SOP_SXT:
 		if (!byte) {
 			da = opaddr(dm, dr, 2);
-			stv(da, fN ? 0xffff : 0, 0);
+			v = fN ? 0xffff : 0;
 			fZ = !fN;
 			fV = 0;
+			stv(da, v, 0);
 			return;
 		}
-		/* MFPS */
-		da = opaddr(dm, dr, 1);
-		v = fN << 3 | fZ << 2 | fV << 1 | fC;
-		if (da & REGBIT) R[da & 7] = (uint16_t)(int16_t)(int8_t)v;
-		else {
-			mchk_w(da);
-			mem[da] = v;
-		}
-		nz(v, 1);
-		fV = 0;
-		return;
+		break;
 	}
 	trap_sig(V4_SIGINS);
 }
@@ -505,7 +496,9 @@ static void misc_op(uint16_t ir)
 				uint16_t ps = pop();
 
 				PC = t;
-				set_ps_cc(ps);
+				set_ps_user(ps);
+				if (fT && ir == OP_RTI)
+					trap_sig(V4_SIGTRC);
 			}
 			return;
 		case OP_BPT:
@@ -516,7 +509,7 @@ static void misc_op(uint16_t ir)
 		trap_sig(V4_SIGINS);
 	case MISC_GRP_JMP:
 		da = opaddr(dm, dr, 2);
-		if (da & REGBIT) trap_sig(V4_SIGBUS);
+		if (da & REGBIT) trap_sig(V4_SIGINS);
 		PC = da;
 		return;
 	case MISC_GRP_RTS:
@@ -551,22 +544,13 @@ static void misc_op(uint16_t ir)
 	}
 	trap_sig(V4_SIGINS);
 }
+
 /*
- * executes one complete CPU instruction cycle.
+ * executes one instruction (fetch, decode, execute).
  */
-static inline __attribute__((always_inline)) void step_one(void)
+static inline __attribute__((always_inline)) void exec_inst(void)
 {
 	uint16_t ir;
-
-	if (UNLIKELY(sig_pending || prof_scale || trace)) {
-		if (sig_pending) check_signals();
-		if (prof_scale && ++prof_tick >= PROF_TICK_RATE) {
-			prof_tick = 0;
-			prof_sample();
-		}
-		if (trace & TR_CPU)
-			trace_cpu();
-	}
 
 	inst_pc = PC;
 	ir = rdw(PC);
@@ -609,9 +593,10 @@ static inline __attribute__((always_inline)) void step_one(void)
 
 			uint32_t da = opaddr((ir >> 3) & 7, ir & 7, 2);
 
-			if (da & REGBIT) trap_sig(V4_SIGBUS);
+			if (da & REGBIT) trap_sig(V4_SIGINS);
 			t = da;
-			push(R[rg]);
+			SP -= 2;
+			wrw(SP, R[rg]);
 			R[rg] = PC;
 			PC = t;
 			if (rg == 7 && UNLIKELY(trace & TR_FUNC))
@@ -637,6 +622,32 @@ static inline __attribute__((always_inline)) void step_one(void)
 	case OP_TRAP: v4sys(ir & OP_TRAP_VEC_MASK); return;
 	}
 	single_op(ir, 1);
+}
+
+/*
+ * runs one instruction, then takes the trace trap if the T bit was set when
+ * the instruction started (vector 014, delivered as SIGTRC).  An instruction
+ * that traps itself never gets here, where any other trap cancels the pending 
+ * trace trap.
+ */
+static inline __attribute__((always_inline)) void step_one(void)
+{
+	int tbit = 0;
+
+	if (UNLIKELY(sig_pending || prof_scale || trace || fT)) {
+		if (sig_pending) check_signals();
+		if (prof_scale && ++prof_tick >= PROF_TICK_RATE) {
+			prof_tick = 0;
+			prof_sample();
+		}
+		if (trace & TR_CPU)
+			trace_cpu();
+		tbit = fT;
+	}
+
+	exec_inst();
+	if (UNLIKELY(tbit))
+		trap_sig(V4_SIGTRC);
 }
 
 /*

@@ -25,7 +25,7 @@ struct fobj {
 struct fstate {
 	uint32_t magic, total;
 	uint16_t R[8];
-	int32_t  fN, fZ, fV, fC;
+	int32_t  fN, fZ, fV, fC, fT;
 	uint64_t ac[FP_NUM_AC];
 	uint16_t fps, fec, fea;
 	int32_t  fpN, fpZ, fpV, fpC;
@@ -166,7 +166,7 @@ int do_fork(void)
 	s->total = total;
 	memcpy(s->R, R, sizeof s->R);
 	s->R[0] = my_gpid;
-	s->fN = fN; s->fZ = fZ; s->fV = fV; s->fC = 0;
+	s->fN = fN; s->fZ = fZ; s->fV = fV; s->fC = 0; s->fT = fT;
 	memcpy(s->ac, ac, sizeof s->ac);
 	s->fps = fps; s->fec = fec; s->fea = fea;
 	s->fpN = fpN; s->fpZ = fpZ; s->fpV = fpV; s->fpC = fpC;
@@ -286,7 +286,7 @@ int fork_child_main(const wchar_t *arg)
 	if (!s || s->magic != FORK_MAGIC) return -1;
 
 	memcpy(R, s->R, sizeof R);
-	fN = s->fN; fZ = s->fZ; fV = s->fV; fC = s->fC;
+	fN = s->fN; fZ = s->fZ; fV = s->fV; fC = s->fC; fT = s->fT;
 	memcpy(ac, s->ac, sizeof ac);
 	fps = s->fps; fec = s->fec; fea = s->fea;
 	fpN = s->fpN; fpZ = s->fpZ; fpV = s->fpV; fpC = s->fpC;
