@@ -1284,13 +1284,15 @@ static void do_sys(int n, uint16_t *a)
 		h = hostfd(R[0]);
 		if (h < 0) return;
 		if (!isatty(h)) { seterr(V4_ENOTTY); return; }
+		if ((a[0] & 1) || !mem_u_ok(a[0], 6, 0)) { sys_efault(); return; }
 		tnote("flags applied to host termios (echo/raw/crmod)");
-		tty_set_flags(h, get16(a[0] + 4));
+		tty_set_flags(h, get16((uint16_t)(a[0] + 4)));
 		return;
 	case V4_GTTY:
 		h = hostfd(R[0]);
 		if (h < 0) return;
 		if (!isatty(h)) { seterr(V4_ENOTTY); return; }
+		if ((a[0] & 1) || !mem_u_ok(a[0], 6, 1)) { sys_efault(); return; }
 		put16(a[0], 0, 0);
 		put16(a[0], 2, ('@' << 8) | '#');
 		put16(a[0], 4, tty_get_flags(h));
