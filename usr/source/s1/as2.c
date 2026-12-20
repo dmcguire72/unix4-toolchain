@@ -80,7 +80,7 @@ static void aexit(void);
 static void
 filerr(const char *n)
 {
-	if (write(2, n, strlen(n)) < 0) {}
+	if (write(2, n, (unsigned int)strlen(n)) < 0) {}
 	if (write(2, "?\n", 2) < 0) {}
 	aexit();
 }
@@ -179,7 +179,7 @@ getw1(void)
 			ssize_t n = read(fin, inbuf, 512);
 
 			if (n >= 0) {
-				ibufc = n / 2;
+				ibufc = (int)(n / 2);
 				if (ibufc != 0) {
 					ibufw = inbuf[0] | inbuf[1] << 8;
 					ibufp = 2;

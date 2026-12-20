@@ -120,7 +120,7 @@ static void
 emit(const char *s, size_t n)
 {
 	if (n != 0)
-		write(2, s, n);
+		write(2, s, (unsigned int)n);
 }
 
 static void

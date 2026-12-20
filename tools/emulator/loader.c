@@ -71,7 +71,7 @@ int load_image_fp(FILE *f, const char *path, int argc, char **argv)
 		load_errno = V4_ENOMEM;
 		return -1;
 	}
-	for (i = 0; i < argc; i++) nc += strlen(argv[i]) + 1;
+	for (i = 0; i < argc; i++) nc += (int)strlen(argv[i]) + 1;
 	if (nc & 1) nc++;
 	if (nc > V4_MAX_ARGS_LEN + 1) {
 		fclose(f);
@@ -90,9 +90,9 @@ int load_image_fp(FILE *f, const char *path, int argc, char **argv)
 	SP = sp;
 	image_end = (magic == V4_AOUT_NMAGIC) ? dbase + ds + bs : (size_t)ts + ds + bs;
 	if (magic == V4_AOUT_NMAGIC)
-		mem_reset(image_end, ts, dbase);
+		mem_reset((uint32_t)image_end, (uint32_t)ts, (uint32_t)dbase);
 	else
-		mem_reset(image_end, 0, 0);
+		mem_reset((uint32_t)image_end, 0, 0);
 	record_image(path, magic, ts, ds, bs, dbase, image_end, sp, argc, argv);
 	sym_load(f, h);
 	hooks_load();

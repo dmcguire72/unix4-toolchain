@@ -395,13 +395,13 @@ static void fp_write(int len, uint64_t x)
 		    (ac[fp_reg] & FP_LO32) | (x & FP_HI32);
 		return;
 	}
-	wrw(ea, x >> 48);
+	wrw(ea, (uint16_t)(x >> 48));
 	if (fp_imm) return;
-	wrw(ea + 2, x >> 32);
-	if (len == FP_DOUBLE_BYTES) {
-		wrw(ea + 4, x >> 16);
-		wrw(ea + 6, x);
-	}
+    wrw(ea + 2, (uint16_t)(x >> 32));
+    if (len == FP_DOUBLE_BYTES) {
+        wrw(ea + 4, (uint16_t)(x >> 16));
+        wrw(ea + 6, (uint16_t)x);
+    }
 }
 
 static inline uint64_t acget(int a)
@@ -642,7 +642,7 @@ FORCE_INLINE void fstep_do(uint16_t ir, int kind)
 		f = 0;
 		if (x) {
 			sign = x >> 31;
-			if (sign) x = -x;
+			if (sign) x = 0u - x;
 			for (i = 0; !(x & 0x80000000u); i++) x <<= 1;
 			e = (LNG ? FP_BIAS + 32 : FP_BIAS + 16) - i;
 			f = ((uint64_t)sign << 63) | ((uint64_t)e << FP_EXP_POS) |
@@ -672,7 +672,7 @@ FORCE_INLINE void fstep_do(uint16_t ir, int kind)
 				x = 0;
 				c = 1;
 			} else if (sign) {
-				x = -x;
+				x = 0u - x;
 			}
 		}
 		fpN = x >> 31;

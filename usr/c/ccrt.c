@@ -198,15 +198,17 @@ pdpwords(double v, uint16_t w[4], int dbl)
 	}
 	if (e <= 0 || e > 255)
 		return;
-	if (dbl) {
-		w[0] = (sign << 15) | (e << 7) | ((mant >> 48) & 0x7f);
-		w[1] = mant >> 32;
-		w[2] = mant >> 16;
-		w[3] = mant;
-	} else {
-		w[0] = (sign << 15) | (e << 7) | ((mant >> 16) & 0x7f);
-		w[1] = mant;
-	}
+    if (dbl) {
+        w[0] = (uint16_t)((sign << 15) | (e << 7) |
+            ((mant >> 48) & 0x7f));
+        w[1] = (uint16_t)(mant >> 32);
+        w[2] = (uint16_t)(mant >> 16);
+        w[3] = (uint16_t)mant;
+    } else {
+        w[0] = (uint16_t)((sign << 15) | (e << 7) |
+            ((mant >> 16) & 0x7f));
+        w[1] = (uint16_t)mant;
+    }
 }
 
 int

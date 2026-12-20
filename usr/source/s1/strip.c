@@ -42,7 +42,7 @@ putstr(const char *s)
 	size_t n = strlen(s);
 
 	if (n != 0)
-		write(2, s, n);
+		write(2, s, (unsigned int)n);
 }
 
 static void
@@ -149,14 +149,14 @@ strip1(const char *name)
 	for (;;) {
 		if (r2 < r3)
 			r3 = r2;
-		if (write(fo, buf, r3) != r3) {
+		if (write(fo, buf, (unsigned int)r3) != r3) {
 			mesg("can't write temp file for: ", name);
 			close(fo);
 			close(fi);
 			droptmp();
 			return 0;
 		}
-		r2 -= r3;
+		r2 -= (long)r3;
 		if (r2 <= 0)
 			break;
 		r3 = read(fi, buf, BLK);
@@ -183,7 +183,7 @@ strip1(const char *name)
 	}
 	signal(SIGINT, SIG_IGN);
 	while ((r3 = read(ti, buf, BLK)) > 0)
-		write(fo, buf, r3);
+		write(fo, buf, (unsigned int)r3);
 	close(ti);
 	close(fo);
 	if (catchint)

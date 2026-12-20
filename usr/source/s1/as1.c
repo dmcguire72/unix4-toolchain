@@ -130,7 +130,7 @@ error(int code)
 		const char *n = *curarg;
 
 		*curarg = NULL;
-		write(2, n, strlen(n));
+		write(2, n, (unsigned int)strlen(n));
 		write(2, "\n\0", 2);
 	}
 	l = line;
@@ -166,7 +166,7 @@ fcreat(int k)
 static void
 wr(int fd, const void *p, size_t n)
 {
-	if (write(fd, p, n) != (ssize_t)n) {
+	if (write(fd, p, (unsigned int)n) != (ssize_t)n) {
 		perror("as: write");
 		errflg++;
 		aexit();
@@ -213,7 +213,7 @@ rch(void)
 			ssize_t n = read(fin, inbuf, 512);
 
 			if (n > 0) {
-				inbfcnt = n;
+				inbfcnt = (int)n;
 				inbfp = 0;
 				continue;
 			}

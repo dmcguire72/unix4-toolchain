@@ -57,7 +57,7 @@ static void append_cflags(Cmd *cmd, const Toolchain *tc) {
     if (tc->cl_style) {
         cmd_append(cmd, "/nologo", "/W3", "/utf-8");
         if (tc->debug) cmd_append(cmd, "/Od", "/Z7", "/MTd", "/D_DEBUG");
-        else           cmd_append(cmd, "/O2", "/MT", "/DNDEBUG");
+        else           cmd_append(cmd, "/O2", "/MT", "/GL", "/DNDEBUG");
     } else {
         cmd_append(cmd, "-Wall", "-Wextra", "-Wno-unused-parameter");
         if (tc->debug) cmd_append(cmd, "-O0", "-g");

@@ -82,7 +82,7 @@ putstr(int fd, const char *s)
 	size_t n = strlen(s);
 
 	if (n != 0)
-		write(fd, s, n);
+		write(fd, s, (unsigned int)n);
 }
 
 static void
@@ -261,11 +261,11 @@ xfer(int from, int to)
 
 	while (r1 != 0) {
 		n = r1 < BLK ? r1 : BLK;
-		n = read(from, buf, n);
+		n = read(from, buf, (unsigned int)n);
 		if (n <= 0)
 			phserr();
 		r1 -= (uint16_t)n;
-		write(to, buf, n);
+		write(to, buf, (unsigned int)n);
 	}
 }
 
@@ -321,7 +321,7 @@ mvfil(char **slot)
 		if (n <= 0)
 			break;
 		r2 -= (uint16_t)n;
-		write(tfo, buf, n);
+		write(tfo, buf, (unsigned int)n);
 	}
 	if (r2 != 0)
 		phserr();
@@ -397,7 +397,7 @@ copfl(void)
 		diag("cannot create archive file\n", AREXIT_ERR);
 	write(afo, magic, 2);
 	while ((n = read(tfi, buf, BLK)) > 0)
-		write(afo, buf, n);
+		write(afo, buf, (unsigned int)n);
 	done();
 }
 

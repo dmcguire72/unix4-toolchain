@@ -166,7 +166,7 @@ static inline void wrw(uint16_t a, uint16_t v)
 {
 	if (UNLIKELY(a & 1)) bus_fault(a);
 	mchk_w(a);
-	mem[a] = v;
+	mem[a] = (uint8_t)v;
 	mem[a + 1] = v >> 8;
 }
 
@@ -217,7 +217,7 @@ static inline void store(uint16_t v, int byte)
 		else R[regdst] = v;
 	} else if (byte) {
 		mchk_w(ea);
-		mem[ea] = v;
+		mem[ea] = (uint8_t)v;
 	} else {
 		wrw(ea, v);
 	}
@@ -229,7 +229,7 @@ static inline void storeb_sext(uint16_t v)
 		R[regdst] = (uint16_t)(int16_t)(int8_t)v;
 	} else {
 		mchk_w(ea);
-		mem[ea] = v;
+		mem[ea] = (uint8_t)v;
 	}
 }
 

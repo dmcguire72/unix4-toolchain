@@ -113,7 +113,7 @@ void stv(uint32_t a, uint16_t v, int byte)
 		else R[a & 7] = v;
 	} else if (byte) {
 		mchk_w(a);
-		mem[a] = v;
+		mem[a] = (uint8_t)v;
 	} else {
 		wrw(a, v);
 	}
@@ -142,7 +142,7 @@ void double_op(uint16_t ir, int opc, int byte)
 		fV = 0;
 		if (byte) {
 			if (da & REGBIT) R[da & 7] = (uint16_t)(int16_t)(int8_t)s;
-			else { mchk_w(da); mem[da] = s; }
+			else { mchk_w(da); mem[da] = (uint8_t)s; }
 		} else {
 			stv(da, s, 0);
 		}

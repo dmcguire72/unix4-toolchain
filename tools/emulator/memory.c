@@ -154,7 +154,7 @@ void mem_u_put16(uint16_t a, uint16_t v)
 		return;
 	if (!blk_mapped(a, 1))
 		return;
-	mem[a] = v;
+	mem[a] = (uint8_t)v;
 	mem[a + 1] = v >> 8;
 }
 

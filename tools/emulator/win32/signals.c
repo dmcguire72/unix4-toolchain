@@ -271,7 +271,7 @@ void prof_sample(void)
 	{
 		uint16_t v = mem[r1] | mem[(uint16_t)(r1 + 1)] << 8;
 		v++;
-		mem[r1] = v;
+		mem[r1] = (uint8_t)v;
 		mem[(uint16_t)(r1 + 1)] = v >> 8;
 	}
 }
