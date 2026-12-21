@@ -1,8 +1,10 @@
 #include "pdp11.h"
+#include "jail.h"
 
 #include <stdio.h>
 #include <limits.h>
 #include <string.h>
+#include <errno.h>
 
 #include "options.h"
 #include "filesystem.h"
@@ -31,13 +33,30 @@ int main(int argc, char **argv)
     if (resolve_root(abs_root, sizeof abs_root) != 0)
         return 2;
 
-    resolve_program(argv[arg_index], initial_prog,
-                    sizeof initial_prog);
+    if (!host_enabled) {
+        if (root[0] == '\0') {
+            fprintf(stderr, "v4linux: -r root is required without --host\n");
+            return 2;
+        }
+        if (jail_init() != 0) {
+            fprintf(stderr, "v4linux: cannot isolate guest: %s\n\n"
+                "(needs openat2, Linux 5.6+, and /proc)", strerror(errno));
+            return 2;
+        }
+    } else {
+        resolve_program(argv[arg_index], initial_prog,
+                        sizeof initial_prog);
+    }
 
     if (setup_working_directory(guest_chdir) != 0)
         return 2;
 
+    if (!host_enabled)
+        resolve_program(argv[arg_index], initial_prog,
+                        sizeof initial_prog);
+
     int load_res = load_program(initial_prog, argc - arg_index, argv + arg_index);
+    jail_release();
     
     if (load_res == 0) {
         if (trace & TR_SYS)

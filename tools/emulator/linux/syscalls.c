@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "pdp11.h"
+#include "jail.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -115,8 +116,13 @@ static void unalias_path(char *path)
 			char probe[PATH_MAX * 2];
 
 			snprintf(probe, sizeof probe, "%s%s", out, comp);
-			if (lstat(probe, &st) != 0 && errno == ENOENT) {
-				DIR *d = opendir(o ? out : ".");
+			if (jail_entry(probe, sizeof probe) == 0 &&
+			    lstat(probe, &st) != 0 && errno == ENOENT) {
+				char dir[PATH_MAX * 2];
+
+				snprintf(dir, sizeof dir, "%s", o ? out : ".");
+				DIR *d = !o || jail_follow(dir, sizeof dir) == 0
+					? opendir(dir) : NULL;
 				struct dirent *e;
 				char al[15];
 
@@ -134,6 +140,7 @@ static void unalias_path(char *path)
 			}
 		}
 		o += snprintf(out + o, sizeof out - o, "%s", comp);
+		if (o >= sizeof out - 1) return;
 		p += l;
 		if (*p == '/') {
 			o += snprintf(out + o, sizeof out - o, "/");
@@ -270,6 +277,34 @@ void mappath(uint16_t a, char *out)
 	unalias_path(out);
 }
 
+static inline mode_t host_mode(mode_t m)
+{
+	return m & (host_enabled ? 07777 : 01777);
+}
+
+static int device_ok(const struct stat *st)
+{
+	unsigned maj = major(st->st_rdev), min = minor(st->st_rdev);
+
+	if (host_enabled || (!S_ISCHR(st->st_mode) && !S_ISBLK(st->st_mode)))
+		return 1;
+	if (S_ISCHR(st->st_mode) &&
+	    ((maj == 1 && (min == 3 || min == 5 || min == 7 || min == 8 || min == 9)) ||
+	     (maj == 5 && min == 0)))
+		return 1;
+	errno = EACCES;
+	return 0;
+}
+
+static void drop_setid(const char *p)
+{
+	struct stat st;
+
+	if (!host_enabled && stat(p, &st) == 0 && S_ISREG(st.st_mode) &&
+	    (st.st_mode & 06000))
+		(void)chmod(p, st.st_mode & 01777);
+}
+
 static inline void seterr(int e)
 {
 	fC = 1;
@@ -298,7 +333,7 @@ static inline int copy_across_devices(const char *src, const char *dst)
 	int in, out, saved;
 	ssize_t n;
 
-	in = open(src, O_RDONLY);
+	in = open(src, O_RDONLY | (host_enabled ? 0 : O_NOFOLLOW));
 	if (in < 0) return -1;
 	if (fstat(in, &st) < 0 || !S_ISREG(st.st_mode)) {
 		saved = S_ISREG(st.st_mode) ? errno : EPERM;
@@ -331,7 +366,7 @@ static inline int copy_across_devices(const char *src, const char *dst)
 			n -= k;
 		}
 	}
-	fchmod(out, st.st_mode & 07777);
+	fchmod(out, host_mode(st.st_mode));
 	if (close(out) < 0) {
 		out = -1;
 		goto fail;
@@ -418,7 +453,15 @@ static int open_v4_dir(const char *path)
 
             if ((pass == 0) != dots) continue;
 
-            ino = fstatat(dirfd(dir), ent->d_name, &st,
+            const char *name = ent->d_name;
+            struct stat self, top;
+
+            if (!host_enabled && !strcmp(name, "..") &&
+                fstat(dirfd(dir), &self) == 0 && stat(root, &top) == 0 &&
+                self.st_dev == top.st_dev && self.st_ino == top.st_ino)
+                name = ".";
+
+            ino = fstatat(dirfd(dir), name, &st,
                           AT_SYMLINK_NOFOLLOW) == 0
                 ? ino16(st.st_ino)
                 : ino16(ent->d_ino);
@@ -534,7 +577,8 @@ static inline pid_t resolve_pid(uint16_t g)
 		if (kids[i].g == g) return kids[i].h;
 	if (g == my_gpid) return getpid();
 	if (g == par_gpid && par_hpid && getppid() == par_hpid) return par_hpid;
-	if (g > 1 && proc_is_us(g) && g != 0) return g;
+	if (g > 1 && proc_is_us(g) &&
+	    (host_enabled || getpgid(g) == getpgrp())) return g;
 	return 0;
 }
 
@@ -815,7 +859,7 @@ static int open_dynamic_utmp(void)
     }
 
     uint8_t entry[16] = {0};
-    const char *user = getenv("USER");
+    const char *user = host_enabled ? getenv("USER") : "user";
     if (!user) {
         struct passwd *pw = getpwuid(getuid());
         if (pw) user = pw->pw_name;
@@ -823,14 +867,16 @@ static int open_dynamic_utmp(void)
     if (!user) user = "user";
     strncpy((char *)entry, user, 8);
 
-    int tfd = isatty(0) ? 0 : isatty(1) ? 1 : isatty(2) ? 2 : -1;
+    int tfd = !host_enabled ? -1 :
+              isatty(0) ? 0 : isatty(1) ? 1 : isatty(2) ? 2 : -1;
     struct stat st;
     int have_stat = (tfd >= 0 && fstat(tfd, &st) == 0);
 
     entry[8] = (tfd >= 0) ? detect_tty_char(tfd, have_stat ? &st : NULL) : '0';
     entry[9] = 0;
 
-    time_t login_time = detect_login_time(tfd, have_stat ? &st : NULL, user);
+    time_t login_time = host_enabled
+        ? detect_login_time(tfd, have_stat ? &st : NULL, user) : time(NULL);
 
     uint32_t gtime = h2g_time(login_time);
     entry[10] = (gtime >> 16) & 0xff;
@@ -916,10 +962,14 @@ static void do_sys(int n, uint16_t *a)
 		if (is_utmp_path(p) && m == 1) {
 			r = open_dynamic_utmp();
 			st.st_mode = 0;
+		} else if (jail_follow(p, sizeof p)) {
+			r = -1;
 		} else if (stat(p, &st) == 0 && S_ISDIR(st.st_mode)) {
 			if (m & 2) { seterr(V4_EISDIR); return; }
 			r = open_v4_dir(p);
 		} else {
+			if (stat(p, &st) == 0 && !device_ok(&st)) { hosterr(); return; }
+			if (m & 2) drop_setid(p);
 			r = open(p, m == 2 ? O_WRONLY : m == 3 ? O_RDWR : O_RDONLY);
 			st.st_mode = 0;
 		}
@@ -964,13 +1014,19 @@ static void do_sys(int n, uint16_t *a)
 		return;
 	}
 	case V4_CREAT: {
-		mode_t mode = a[1] & 07777;
+		mode_t mode = host_mode(a[1]);
+		char entry[PATH_MAX * 2];
+		struct stat st;
 
 		mappath(a[0], p);
-		r = open(p, O_WRONLY | O_CREAT | O_EXCL, 0600);
+		snprintf(entry, sizeof entry, "%s", p);
+		if (jail_entry(entry, sizeof entry)) { hosterr(); return; }
+		r = open(entry, O_WRONLY | O_CREAT | O_EXCL, 0600);
 		if (r >= 0) {
 			fchmod(r, mode);
-		} else if (errno == EEXIST) {
+		} else if (errno == EEXIST && jail_follow(p, sizeof p) == 0) {
+			if (stat(p, &st) == 0 && !device_ok(&st)) { hosterr(); return; }
+			drop_setid(p);
 			r = open(p, O_WRONLY | O_TRUNC);
 		}
 		if (r < 0) { hosterr(); return; }
@@ -989,12 +1045,13 @@ static void do_sys(int n, uint16_t *a)
 		mappath(a[0], p);
 		mappath(a[1], q);
 		rawpath(a[1], raw);
-		if (is_dot_entry(raw)) {
-			tnote("no-op: host directories already have . and ..");
-			if (stat(p, &st) < 0) hosterr();
-			else if (!S_ISDIR(st.st_mode)) seterr(V4_EPERM);
-			return;
-		}
+        if (is_dot_entry(raw)) {
+            tnote("no-op: host directories already have . and ..");
+            if (jail_follow(p, sizeof p) || stat(p, &st) < 0) hosterr();
+            else if (!S_ISDIR(st.st_mode)) seterr(V4_EPERM);
+            return;
+        }
+		if (jail_entry(p, sizeof p) || jail_entry(q, sizeof q)) { hosterr(); return; }
 		if (link(p, q) < 0) {
 			if (errno == EXDEV) {
 				tnote("link: EXDEV, falling back to copy");
@@ -1015,6 +1072,7 @@ static void do_sys(int n, uint16_t *a)
 			tnote("no-op: rmdir dropping . or ..");
 			return;
 		}
+		if (jail_entry(p, sizeof p)) { hosterr(); return; }
 		if (lstat(p, &st) == 0 && S_ISDIR(st.st_mode)) {
 			tnote("unlink of a directory translated to rmdir");
 			if (rmdir(p) < 0) hosterr();
@@ -1079,6 +1137,8 @@ static void do_sys(int n, uint16_t *a)
 				}
 			}
 
+			if (!host_enabled) { seterr(load_errno); return; }
+
 			if (trace & TR_SYS)
 				tr_line("exec: %s not a V4 binary, handing to host", original_guest_path);
 			
@@ -1130,6 +1190,7 @@ static void do_sys(int n, uint16_t *a)
 		struct stat st;
 
 		mappath(a[0], p);
+		if (jail_follow(p, sizeof p)) { hosterr(); return; }
 		if (stat(p, &st) == 0 && !S_ISDIR(st.st_mode)) { seterr(V4_ENOTDIR); return; }
 		if (chdir(p) < 0) { hosterr(); return; }
 		if (root[0] != '\0' && strcmp(root, "/") != 0) {
@@ -1156,7 +1217,9 @@ static void do_sys(int n, uint16_t *a)
 		uint16_t m = a[1];
 
 		if ((m & 060000) != 040000 && !suser()) return;
+		if (!host_enabled && (m & 020000)) { seterr(V4_EPERM); return; }
 		mappath(a[0], p);
+		if (jail_entry(p, sizeof p)) { hosterr(); return; }
 		switch (m & 060000) {
 		case 040000:
 			tnote("mknod(IFDIR) translated to mkdir");
@@ -1180,13 +1243,13 @@ static void do_sys(int n, uint16_t *a)
 	}
 	case V4_CHMOD:
 		mappath(a[0], p);
-		if (chmod(p, a[1] & 07777) < 0) hosterr();
+		if (jail_follow(p, sizeof p) || chmod(p, host_mode(a[1])) < 0) hosterr();
 		return;
 	case V4_CHOWN: {
 		struct stat st;
 
 		mappath(a[0], p);
-		if (stat(p, &st) < 0) { hosterr(); return; }
+		if (jail_follow(p, sizeof p) || stat(p, &st) < 0) { hosterr(); return; }
 		if (map_uid(st.st_uid) == (a[1] & 0377)) return;
 		if (a[1] == 0) {
 			if (chown(p, geteuid(), -1) < 0) hosterr();
@@ -1213,7 +1276,7 @@ static void do_sys(int n, uint16_t *a)
 			putstat(a[1], &st, 16);
 			return;
 		}
-		if (stat(p, &st) < 0) { hosterr(); return; }
+		if (jail_follow(p, sizeof p) || stat(p, &st) < 0) { hosterr(); return; }
 		putstat(a[1], &st, S_ISDIR(st.st_mode) ? dir_size(p) : st.st_size);
 		return;
 	}
@@ -1234,7 +1297,7 @@ static void do_sys(int n, uint16_t *a)
 		struct stat st;
 
 		mappath(a[0], p);
-		if (stat(p, &st) < 0) { hosterr(); return; }
+		if (jail_follow(p, sizeof p) || stat(p, &st) < 0) { hosterr(); return; }
 		if (!S_ISBLK(st.st_mode)) { seterr(V4_ENOTBLK); return; }
 		tnote("host block device has no v4 driver");
 		seterr(V4_ENXIO);
@@ -1244,7 +1307,7 @@ static void do_sys(int n, uint16_t *a)
 		struct stat st;
 
 		mappath(a[0], p);
-		if (stat(p, &st) < 0) { hosterr(); return; }
+		if (jail_follow(p, sizeof p) || stat(p, &st) < 0) { hosterr(); return; }
 		if (!S_ISBLK(st.st_mode)) { seterr(V4_ENOTBLK); return; }
 		tnote("nothing is ever mounted");
 		seterr(V4_EINVAL);
@@ -1490,6 +1553,7 @@ void v4sys(int n)
 		}
 	}
 	do_sys(n, a);
+	jail_release();
 	if (traced) {
 		fdnote(n);
 		trace_sys_line(n, a, r0in, r1in, pre, hn, deferred);

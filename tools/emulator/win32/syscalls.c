@@ -197,7 +197,8 @@ static struct gfile *utmp_file(void)
 	uint8_t *p;
 
 	if (!f) return NULL;
-	GetEnvironmentVariableA("USERNAME", user, sizeof user);
+	if (host_enabled)
+		GetEnvironmentVariableA("USERNAME", user, sizeof user);
 	f->buf = calloc(1, 16);
 	if (!f->buf) { free(f); return NULL; }
 	f->len = 16;
@@ -356,7 +357,7 @@ static int sys_exec(uint16_t *a)
 				}
 			}
 		}
-		if (host_enabled < 0) { seterr(load_errno); return -1; }
+		if (!host_enabled) { seterr(load_errno); return -1; }
 		if (trace & TR_SYS)
 			tr_line("exec: %s not a V4 binary, handing to host", orig);
 		{

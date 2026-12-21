@@ -1,5 +1,6 @@
 #include "pdp11.h"
 #include "filesystem.h"
+#include "jail.h"
 
 const char *root = "";
 int fdtab[16];
@@ -43,7 +44,7 @@ int setup_working_directory(const char *guest_chdir)
                      "%s", guest_chdir);
         }
 
-        if (chdir(target_cwd) < 0) {
+        if (jail_follow(target_cwd, sizeof target_cwd) || chdir(target_cwd) < 0) {
             perror("v4linux: cannot chdir to requested directory");
             return 2;
         }

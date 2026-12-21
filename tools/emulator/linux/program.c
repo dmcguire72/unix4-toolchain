@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <unistd.h>
 #include <limits.h>
+#include <string.h>
 
 int resolve_root(char *abs_root, size_t size)
 {
@@ -28,6 +29,24 @@ void resolve_program(const char *prog,
                      char *initial_prog,
                      size_t size)
 {
+    if (!host_enabled) {
+        char cwd[PATH_MAX];
+        const char *rt = strcmp(root, "/") ? root : "";
+
+        if (prog[0] == '/') {
+            snprintf(initial_prog, size, "%s%s", rt, prog);
+            return;
+        }
+        if (!getcwd(cwd, sizeof cwd))
+            snprintf(cwd, sizeof cwd, "%s", root);
+        snprintf(initial_prog, size, "%s/%s", cwd, prog);
+        if (!strchr(prog, '/') && access(initial_prog, F_OK) != 0) {
+            snprintf(initial_prog, size, "%s/bin/%s", rt, prog);
+            if (access(initial_prog, F_OK) != 0)
+                snprintf(initial_prog, size, "%s/usr/bin/%s", rt, prog);
+        }
+        return;
+    }
 
     if (root[0] != '\0' && prog[0] == '/') {
         snprintf(initial_prog, size, "%s%s", root, prog);
@@ -63,6 +82,9 @@ int load_program(const char *initial_prog, int argc, char **argv)
 
     if (load_image(initial_prog, argc, argv) == 0)
         return 0;
+
+    if (!host_enabled)
+        return -1;
 
     if (load_errno == 2) {
         return -2; 

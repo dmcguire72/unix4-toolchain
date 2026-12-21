@@ -15,7 +15,7 @@ check() {
 cp "$here/crash.s" "$t/crash.s"
 cd "$t" || exit 2
 TMPDIR=$t "$BIN/as" crash.s || exit 2
-"$BIN/v4linux" ./a.out >/dev/null 2>run.err
+"$BIN/v4linux" -r . ./a.out >/dev/null 2>run.err
 check emulator-wrote-dump 'crash dump written' run.err
 dump=$(ls v4linux-*.v4dump 2>/dev/null | head -n 1)
 [ -n "$dump" ] || { echo "FAIL no dump file"; exit 1; }

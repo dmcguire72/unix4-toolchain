@@ -3,11 +3,12 @@ static const char *cflags[] = {"-std=gnu11", "-O3", "-Wall", "-Wno-unused-result
 #define EMU "tools/emulator"
 #define EMU_LINUX EMU "/linux"
 static const char *emulator_src[] = {
-    EMU_LINUX"/main.c",     EMU_LINUX"/options.c",
-    EMU_LINUX"/program.c",  EMU_LINUX"/script.c",
+    EMU_LINUX"/main.c",       EMU_LINUX"/options.c",
+    EMU_LINUX"/program.c",    EMU_LINUX"/script.c",
     EMU_LINUX"/filesystem.c", EMU_LINUX"/syscalls.c",
-    EMU_LINUX"/signals.c",  EMU_LINUX"/image.c",
-    EMU_LINUX"/host.c",     EMU_LINUX"/dump.c",
+    EMU_LINUX"/signals.c",    EMU_LINUX"/image.c",
+    EMU_LINUX"/host.c",       EMU_LINUX"/dump.c",
+    EMU_LINUX"/jail.c",
     EMU"/state.c",   EMU"/memory.c",   EMU"/loader.c",
     EMU"/fpu.c",     EMU"/cpu.c",      EMU"/trace.c",
     EMU"/symbols.c", EMU"/hooks.c"

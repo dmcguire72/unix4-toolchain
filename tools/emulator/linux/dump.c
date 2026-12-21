@@ -1,6 +1,7 @@
 #include "pdp11.h"
 #include "v4dump.h"
 
+#include <fcntl.h>
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
@@ -286,7 +287,15 @@ int dump_write(int gsig)
 	v4d_p32(h + V4D_H_CRC, v4d_crc32(0, file, total));
 
 	snprintf(name, sizeof name, "v4linux-%ld.v4dump", (long)getpid());
-	f = fopen(name, "wb");
+	if (host_enabled) {
+		f = fopen(name, "wb");
+	} else {
+		int fd;
+
+		unlink(name);
+		fd = open(name, O_WRONLY | O_CREAT | O_EXCL, 0644);
+		f = fd < 0 ? NULL : fdopen(fd, "wb");
+	}
 	if (!f) {
 		perror("v4linux: cannot create crash dump");
 		goto out;

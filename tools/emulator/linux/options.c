@@ -90,15 +90,23 @@ int parse_args(int argc, char **argv, int *arg_index,
 
     if (ai >= argc) {
         fprintf(stderr,
-                "usage: %s [-r root] [--chdir dir] [--host] [-x] [-s] [-t] [-F] [-f] [-b] [-T] [-o file]\n"
-                "              prog args...\n"
-                "  --host  enable host integrations\n"
-                "  -s  trace guest system calls (strace style)\n"
-                "  -t  trace every instruction     -F  trace FP instructions\n"
-                "  -f  trace function calls and their args (--trace-func)\n"
-                "  -b  stack trace on crash (--backtrace)\n"
-                "  -T  all traces, -o  write trace to file\n"
-                "env: V4LINUX_TRACE_{CPU,SYS,FPU,FUNC,STACK,ALL}=1, V4LINUX_TRACE_FILE=path\n", argv[0]);
+                "usage: %s [-r ROOT] [--chdir CHDIR] [--host] [-x] [-s] [-t] [-F] [-f] [-b] [-T] [-o FILE]\n"
+                "              PROGRAM CMDLINE...\n"
+                "  -r ROOT             guest root (/) directory\n"
+                "  --chdir CHDIR       start in guest dir CHDIR\n"
+                "  --host              let the guest run host programs and reach host files\n"
+                "                         (default: isolated to ROOT)\n"
+                "  -s                  trace guest system calls (somewhat like strace)\n"
+                "  -t                  trace CPU instructions\n"
+                "  -F                  trace FP instructions\n"
+                "  --trace-func, -f    trace function calls and their args\n"
+                "  --backtrace,  -b    stack trace on crash\n"
+                "  -T                  trace ALL of the above\n"
+                "  -o                  write trace to FILE\n"
+                "environment:\n"
+                "  V4LINUX_TRACE_{CPU,SYS,FPU,FUNC,STACK,ALL}=1\n"
+                "  V4LINUX_TRACE_FILE=path\n",
+                argv[0]);
         return 2;
     }
 

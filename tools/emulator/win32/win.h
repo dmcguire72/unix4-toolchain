@@ -138,4 +138,9 @@ uint32_t guest_now(void);
 extern long time_shift;
 extern int tz_comp;
 
+
+void ipc_join_session(DWORD top);
+DWORD ipc_session(void);
+int ipc_in_session(DWORD pid);
+
 #endif /* V4WIN_H */

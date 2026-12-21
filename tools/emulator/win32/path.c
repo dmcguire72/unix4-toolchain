@@ -261,6 +261,20 @@ static int append_comp(wchar_t *out, size_t *o, const char *c, size_t l)
 	return wappend(out, o, w);
 }
 
+static int is_link(const wchar_t *p)
+{
+	WIN32_FIND_DATAW fd;
+	DWORD a = GetFileAttributesW(p);
+	HANDLE f;
+
+	if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_REPARSE_POINT))
+		return 0;
+	f = FindFirstFileW(p, &fd);
+	if (f == INVALID_HANDLE_VALUE) return 1;
+	FindClose(f);
+	return IsReparseTagNameSurrogate(fd.dwReserved0) != 0;
+}
+
 int gpath_map(const char *g, wchar_t *out)
 {
 	const char *rest = g;
@@ -271,9 +285,9 @@ int gpath_map(const char *g, wchar_t *out)
 	if (!strcmp(g, "/dev/console") || !strncmp(g, "/dev/tty", 8)) {
 		if (!strchr(g + 5, '/')) return HK_TTYDEV;
 	}
-	if (!strcmp(g, "/host")) return HK_HOSTROOT;
+	if (host_enabled && !strcmp(g, "/host")) return HK_HOSTROOT;
 
-	if (starts_comp(g, "/host")) {
+	if (host_enabled && starts_comp(g, "/host")) {
 		const char *c = g + 6;
 		size_t l = strcspn(c, "/");
 
@@ -338,6 +352,7 @@ int gpath_map(const char *g, wchar_t *out)
 			free(u);
 			free(parent);
 		}
+		if (!host_enabled && is_link(out)) return -V4_EACCES;
 		rest += l;
 	}
 	if (o && out[o - 1] == L':') wappend(out, &o, L"\\");
@@ -414,6 +429,8 @@ int gpath_from_host(const wchar_t *h, char *out, size_t n)
 	if (!_wcsnicmp(v, g_root, rl) && (v[rl] == 0 || v[rl] == L'\\')) {
 		rel = v + rl;
 		o = snprintf(out, n, "%s", "");
+	} else if (!host_enabled) {
+		return -1;
 	} else if (iswalpha(v[4]) && v[5] == L':') {
 		o = snprintf(out, n, "/host/%c", towlower(v[4]));
 		rel = v + 6;
@@ -613,7 +630,7 @@ int dir_snapshot(const char *g, uint8_t **out, uint32_t *outlen)
 			if (drives & (1u << i)) snap_add(&s, DRIVE_INO('a' + i), nm);
 		}
 	} else {
-		s.is_root = !strcmp(g, "/");
+		s.is_root = host_enabled && !strcmp(g, "/");
 		r = dir_enum(h, snap_cb, &s);
 		if (r < 0) { free(s.buf); return -r; }
 		if (s.is_root) snap_add(&s, HOSTROOT_INO, "host");
@@ -627,7 +644,7 @@ static uint32_t dir_bytes(const char *g, const wchar_t *h)
 {
 	struct snap s = {0};
 
-	s.is_root = !strcmp(g, "/");
+	s.is_root = host_enabled && !strcmp(g, "/");
 	if (dir_enum(h, snap_cb, &s) < 0) return 32;
 	return (s.count + 2 + (s.is_root ? 1 : 0)) * 16;
 }

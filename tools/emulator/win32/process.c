@@ -34,7 +34,7 @@ struct fstate {
 	uint16_t prof_buf, prof_len, prof_off, prof_scale;
 	int32_t  trace, crash_trace, stop_at_exec, host_enabled, tty_crmod, tz_comp;
 	uint16_t my_gpid, par_gpid, alt_gpid;
-	uint32_t par_hpid;
+	uint32_t par_hpid, session;
 	uint8_t  g_uid, g_ruid, g_gid, g_rgid, g_nice;
 	int64_t  time_off, time_shift;
 	uint16_t img_magic, img_ts, img_ds, img_bs, img_sp;
@@ -190,6 +190,7 @@ int do_fork(void)
 	s->trace = trace; s->crash_trace = crash_trace;
 	s->stop_at_exec = stop_at_exec; s->host_enabled = host_enabled;
 	s->tty_crmod = tty_crmod; s->tz_comp = tz_comp;
+	s->session = ipc_session();
 	s->g_uid = g_uid; s->g_ruid = g_ruid; s->g_gid = g_gid; s->g_rgid = g_rgid;
 	s->g_nice = g_nice;
 	s->time_off = time_off;
@@ -325,6 +326,7 @@ int fork_child_main(const wchar_t *arg)
 	tty_crmod = s->tty_crmod; tz_comp = s->tz_comp;
 	my_gpid = s->my_gpid; par_gpid = s->par_gpid; alt_gpid = s->alt_gpid;
 	par_hpid = s->par_hpid;
+	ipc_join_session(s->session);
 	g_uid = s->g_uid; g_ruid = s->g_ruid; g_gid = s->g_gid; g_rgid = s->g_rgid;
 	g_nice = s->g_nice;
 	time_off = (long)s->time_off;
@@ -465,7 +467,7 @@ int do_kill(uint16_t g, int sig)
 		if (kids[i].g == g) { pid = kids[i].pid; h = kids[i].h; }
 	if (!pid && g == my_gpid) pid = GetCurrentProcessId();
 	if (!pid && g == par_gpid && par_hpid) pid = par_hpid;
-	if (!pid && g > 1 && ipc_exists(g)) pid = g;
+	if (!pid && g > 1 && ipc_exists(g) && (host_enabled || ipc_in_session(g))) pid = g;
 	if (!pid) return V4_ESRCH;
 	if (sig <= 0 || sig >= V4_NSIG) return 0;
 

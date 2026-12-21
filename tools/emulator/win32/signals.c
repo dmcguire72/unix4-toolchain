@@ -104,6 +104,33 @@ int ipc_send(DWORD pid, int g)
 	return 0;
 }
 
+static DWORD session;
+
+void ipc_join_session(DWORD top)
+{
+	wchar_t nm[64];
+
+	session = top;
+	swprintf(nm, 64, L"Local\\v4win-sess-%lu-%lu", (unsigned long)top,
+		 (unsigned long)GetCurrentProcessId());
+	CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, 4096, nm);
+}
+
+DWORD ipc_session(void) { return session; }
+
+int ipc_in_session(DWORD pid)
+{
+	wchar_t nm[64];
+	HANDLE m;
+
+	swprintf(nm, 64, L"Local\\v4win-sess-%lu-%lu", (unsigned long)session,
+		 (unsigned long)pid);
+	m = OpenFileMappingW(FILE_MAP_READ, FALSE, nm);
+	if (!m) return 0;
+	CloseHandle(m);
+	return 1;
+}
+
 int ipc_exists(DWORD pid)
 {
 	wchar_t nm[64];

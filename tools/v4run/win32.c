@@ -655,7 +655,7 @@ int main(void)
         goto fail;
     }
 
-    if (!append(commandLine, BUF_SIZE, L" --here"))
+    if (!append(commandLine, BUF_SIZE, L" --host --here"))
     {
         goto fail;
     }

@@ -24,20 +24,38 @@ static void run_program(void)
 
 static void usage(const char *argv0)
 {
+	char profile_path[MAX_PATH];
+	char *folder_name = NULL;
+
+    DWORD len = GetEnvironmentVariableA("USERPROFILE", profile_path, MAX_PATH);
+    if (len > 0 && len < MAX_PATH) {
+        folder_name = strrchr(profile_path, '\\');
+        folder_name = (folder_name != NULL) ? (folder_name + 1) : profile_path;
+    }
+
+	if (folder_name == NULL) folder_name = "username";
+
 	fprintf(stderr,
-		"usage: %s [-r root] [--chdir dir] [--here] [--no-host] [--uid N]\n"
-		"          [-x] [-s] [-t] [-F] [-f] [-b] [-T] [-o file] prog args...\n"
-		"  -r root     directory that is the guest's / (default: %%V4WIN_ROOT%%, or sys\\ next to the exe)\n"
-		"  --chdir d   start in guest dir d (a /guest/path or a Windows path)\n"
-		"  --here      start in the current Windows directory, seen as /host/<drive>/...\n"
-		"  --no-host   never hand exec() of a non-V4 file to Windows\n"
-		"  --uid N     guest user id (default: 0 if elevated, else 1)\n"
-		"  -s  trace system calls     -t  trace instructions     -F  trace FP\n"
-		"  -f  trace function calls   -b  stack trace on crash   -T  all traces\n"
-		"  -x  print the first exec() and stop      -o file  write traces to file\n"
-		"drives appear as /host/c, /host/d, ...  (C:\\Users\\me is /host/c/Users/me)\n"
-		"env: V4WIN_TRACE_{CPU,SYS,FPU,FUNC,STACK,ALL}=1  V4WIN_TRACE_FILE=path\n",
-		argv0);
+		"usage: %s [-r ROOT] [--chdir CHDIR] [--here] [--host] [--uid N]\n"
+		"          [-x] [-s] [-t] [-F] [-f] [-b] [-T] [-o FILE] PROGRAM CMDLINE...\n"
+		"  -r ROOT             directory that is the guest's / (default: %%V4WIN_ROOT%%, or sys\\ next to the exe)\n"
+		"  --chdir CHDIR       start in guest dir d (a /guest/path or a Windows path)\n"
+		"  --here              start in the current Windows directory, seen as /host/<drive>/...\n"
+		"  --host              let the guest run Windows programs and reach drives as /host\n"
+		"                         (default: isolated to the root)\n"
+		"  --uid UID           guest user id (default: 0 if elevated, else 1)\n"
+        "  -s                  trace guest system calls (somewhat like strace)\n"
+        "  -t                  trace CPU instructions\n"
+        "  -F                  trace FP instructions\n"
+        "  --trace-func, -f    trace function calls and their args\n"
+        "  --backtrace,  -b    stack trace on crash\n"
+        "  -T                  trace ALL of the above\n"
+        "  -o                  write trace to FILE\n"
+		"with --host, drives appear as /host/c, /host/d, for instance C:\\Users\\%s is /host/c/Users/%s\n"
+		"environment:\n" 
+		"  V4WIN_TRACE_{CPU,SYS,FPU,FUNC,STACK,ALL}=1\n"
+		"  V4WIN_TRACE_FILE=path\n",
+		argv0, folder_name, folder_name);
 }
 
 static char *to_utf8(const wchar_t *w)
@@ -129,8 +147,7 @@ int main(void)
 			chdir_to = argv[ai + 1];
 			ai += 2;
 		} else if (!strcmp(o, "--here"))                  { here = 1; ai++; }
-		else if   (!strcmp(o, "--host"))                  { if (host_enabled == 0) host_enabled = 1; ai++; }
-		else if   (!strcmp(o, "--no-host"))               { host_enabled = -1; ai++; }
+		else if   (!strcmp(o, "--host"))                  { host_enabled = 1; ai++; }
 		else if   (!strcmp(o, "--uid") && ai + 1 < wargc) { opt_uid = atoi(argv[ai + 1]); ai += 2; }
 		else if   (!strcmp(o, "-x"))                      { stop_at_exec = 1; ai++; }
 		else if   (!strcmp(o, "-t"))                      { trace |= TR_CPU; ai++; }
@@ -161,12 +178,15 @@ int main(void)
 	files_init_std();
 	signals_init();
 	syscalls_init();
+	ipc_join_session(GetCurrentProcessId());
 
 	if (here) {
 		wchar_t cwd[HPATH_MAX];
 
 		if (GetCurrentDirectoryW(HPATH_MAX, cwd) && gpath_from_host(cwd, gabs, sizeof gabs) == 0)
 			snprintf(g_cwd, sizeof g_cwd, "%s", gabs);
+		else if (!host_enabled)
+			fprintf(stderr, "v4win: --here is outside the root; starting in / (see --host)\n");
 	}
 	if (chdir_to) {
 		char t[GPATH_MAX];
@@ -201,8 +221,12 @@ int main(void)
 		DWORD a;
 		int mapped = 0;
 
-		if (prog[0] == '/') {
-			if (gpath_abs(prog, gabs) == 0 && gpath_map(gabs, prog_w) == HK_REAL) mapped = 1;
+		if (prog[0] == '/' || !host_enabled) {
+			if (gpath_abs(prog, gabs) == 0 && gpath_map(gabs, prog_w) == HK_REAL &&
+			    (prog[0] == '/' ||
+			     ((a = GetFileAttributesW(prog_w)) != INVALID_FILE_ATTRIBUTES &&
+			      !(a & FILE_ATTRIBUTE_DIRECTORY))))
+				mapped = 1;
 		} else if (utf8_to_w(prog, w, HPATH_MAX) >= 0 &&
 			   (a = GetFileAttributesW(w)) != INVALID_FILE_ATTRIBUTES &&
 			   !(a & FILE_ATTRIBUTE_DIRECTORY) &&
@@ -226,7 +250,7 @@ int main(void)
 			}
 		}
 		if (!mapped) {
-			if (host_search(prog, prog_w) == 0 && host_enabled >= 0)
+			if (host_enabled && host_search(prog, prog_w) == 0)
 				return run_host(prog_w, wargc - ai, argv + ai);
 			fprintf(stderr, "v4win: cannot find %s\n", prog);
 			return 2;
@@ -240,7 +264,7 @@ int main(void)
 		run_program();
 		return 0;
 	}
-	if (load_errno == V4_ENOEXEC && host_enabled >= 0) {
+	if (load_errno == V4_ENOEXEC && host_enabled) {
 		if (trace & TR_SYS)
 			tr_line("v4win: %s is not a PDP-11 binary, handing off to Windows", prog);
 		return run_host(prog_w, wargc - ai, argv + ai);
