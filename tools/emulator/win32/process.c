@@ -42,9 +42,12 @@ struct fstate {
 	wchar_t  root[HPATH_MAX];
 	char     cwd[GPATH_MAX];
 	char     trace_path[1024];
+	uint16_t fault_addr;
+	int32_t  fault_valid;
 	char     img_path[HPATH_UTF8];
     int32_t  img_argc;
     uint32_t img_argv_len, img_argv_off;
+    uint32_t sym_len, sym_off;
     int32_t  nobj;
 
 	struct fobj obj[V4_NOFILE];
@@ -143,27 +146,36 @@ int do_fork(void)
 	struct fstate *s;
 	PROCESS_INFORMATION pi;
 	wchar_t exe[HPATH_MAX], cmd[HPATH_MAX + 64];
+	const uint8_t *symraw;
+	unsigned nsym_bytes = 0;
 	uint32_t total = sizeof *s, extra = 0;
 	int nobj = 0, ninh = 0, i, j;
 	DWORD err;
 
 	if (nkids >= MAXKIDS) return V4_EAGAIN;
 	fflush(NULL);
-
 	for (i = 0; i < V4_NOFILE; i++) {
 		if (!gfd[i]) continue;
 		for (j = 0; j < nobj; j++) if (objs[j] == gfd[i]) break;
 		if (j == nobj) {
 			objs[nobj++] = gfd[i];
-			if (gfd[i]->kind == GF_MEM) extra += gfd[i]->len;
+			if (gfd[i]->kind == GF_MEM) {
+				if (gfd[i]->len > UINT32_MAX - total - extra)
+					return V4_ENOMEM;
+				extra += gfd[i]->len;
+			}
 		}
 	}
-
 	if (img.argv && img.argv_len > 0) {
-		if (extra > UINT32_MAX - total ||
-		    img.argv_len > UINT32_MAX - total - extra)
+		if (img.argv_len > UINT32_MAX - total - extra)
 			return V4_E2BIG;
 		extra += (uint32_t)img.argv_len;
+	}
+	symraw = sym_raw(&nsym_bytes);
+	if (symraw && nsym_bytes > 0) {
+		if (nsym_bytes > UINT32_MAX - total - extra)
+			return V4_ENOMEM;
+		extra += nsym_bytes;
 	}
 	total += extra;
 
@@ -177,6 +189,7 @@ int do_fork(void)
 	memcpy(s->R, R, sizeof s->R);
 	s->R[0] = my_gpid;
 	s->fN = fN; s->fZ = fZ; s->fV = fV; s->fC = 0; s->fT = fT;
+	s->fault_addr = fault_addr; s->fault_valid = fault_valid;
 	memcpy(s->ac, ac, sizeof s->ac);
 	s->fps = fps; s->fec = fec; s->fea = fea;
 	s->fpN = fpN; s->fpZ = fpZ; s->fpV = fpV; s->fpC = fpC;
@@ -218,7 +231,7 @@ int do_fork(void)
 			o->len = f->len;
 			o->pos = f->pos;
 			o->off = extra;
-			memcpy((uint8_t *)s + extra, f->buf, f->len);
+			if (f->len) memcpy((uint8_t *)s + extra, f->buf, f->len);
 			extra += f->len;
 		} else if (f->kind == GF_FILE || f->kind == GF_PIPE) {
 			ninh = add_handle(inh, ninh, f->h);
@@ -236,7 +249,15 @@ int do_fork(void)
 		s->img_argv_len = 0;
 		s->img_argv_off = 0;
 	}
-
+	if (symraw && nsym_bytes > 0) {
+		s->sym_len = nsym_bytes;
+		s->sym_off = extra;
+		memcpy((uint8_t *)s + extra, symraw, nsym_bytes);
+		extra += nsym_bytes;
+	} else {
+		s->sym_len = 0;
+		s->sym_off = 0;
+	}
 	for (i = 0; i < V4_NOFILE; i++) {
 		s->fdmap[i] = -1;
 		for (j = 0; gfd[i] && j < nobj; j++)
@@ -304,13 +325,13 @@ int fork_child_main(const wchar_t *arg)
 	HANDLE map = (HANDLE)(uintptr_t)wcstoull(arg, NULL, 16);
 	struct gfile *objs[V4_NOFILE] = {0};
 	struct fstate *s;
-	int i;
+	int i, have_syms = 0;
 
 	s = MapViewOfFile(map, FILE_MAP_ALL_ACCESS, 0, 0, 0);
-	if (!s || s->magic != FORK_MAGIC) return -1;
-
+	if (!s || s->magic != FORK_MAGIC || s->total < sizeof *s) return -1;
 	memcpy(R, s->R, sizeof R);
 	fN = s->fN; fZ = s->fZ; fV = s->fV; fC = s->fC; fT = s->fT;
+	fault_addr = s->fault_addr; fault_valid = s->fault_valid;
 	memcpy(ac, s->ac, sizeof ac);
 	fps = s->fps; fec = s->fec; fea = s->fea;
 	fpN = s->fpN; fpZ = s->fpZ; fpV = s->fpV; fpC = s->fpC;
@@ -386,26 +407,19 @@ int fork_child_main(const wchar_t *arg)
 	}
 	{
 		char tp[1024];
-
 		snprintf(tp, sizeof tp, "%s", s->trace_path);
+		if (s->sym_len > 0 &&
+		    s->sym_off <= s->total &&
+		    s->sym_len <= s->total - s->sym_off) {
+			sym_load_buf((const uint8_t *)s + s->sym_off, s->sym_len);
+			have_syms = 1;
+		}
 		UnmapViewOfFile(s);
 		CloseHandle(map);
 		if (tp[0]) trace_reopen_append(tp);
 	}
-
-	if (img.path) {
-		wchar_t wp[HPATH_MAX];
-		FILE *f;
-		uint8_t h[16];
-
-		if (utf8_to_w(img.path, wp, HPATH_MAX) >= 0 && (f = _wfopen(wp, L"rb"))) {
-			if (fread(h, 1, 16, f) == 16) {
-				sym_load(f, h);
-				hooks_load();
-			}
-			fclose(f);
-		}
-	}
+	if (have_syms)
+		hooks_load();
 	is_child = 1;
 	trace_multi = 1;
 	crt_bind_stdio();
@@ -544,11 +558,12 @@ int host_spawn_and_exit(const wchar_t *prog, char **av, int na)
 	DWORD err, code = 0;
 
 	cmd[0] = 0;
-	{
+	if (na > 0 && av && av[0] && av[0][0]) {
+		if (append_quoted(cmd, &o, 32768, av[0]) < 0) return V4_E2BIG;
+	} else {
 		char a0[HPATH_UTF8];
-
 		w_to_utf8(app, a0, sizeof a0);
-		append_quoted(cmd, &o, 32768, a0);
+		if (append_quoted(cmd, &o, 32768, a0) < 0) return V4_E2BIG;
 	}
 	for (i = 1; i < na; i++)
 		if (append_quoted(cmd, &o, 32768, av[i]) < 0) return V4_E2BIG;

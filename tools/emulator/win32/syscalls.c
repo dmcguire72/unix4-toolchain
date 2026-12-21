@@ -668,6 +668,7 @@ static void do_sys(int n, uint16_t *a)
 		LARGE_INTEGER li, np;
 		if (R[0] >= V4_NOFILE || !gfd[R[0]]) { seterr(V4_EBADF); return; }
 		f = gfd[R[0]];
+		if (w < 0 || w > 5) { seterr(V4_EINVAL); return; }
 		off = (w == 0 || w == 3) ? (int64_t)a[0] : (int64_t)(int16_t)a[0];
 		if (w > 2) off *= 512;
 		if (f->kind == GF_CON) return;
@@ -735,10 +736,11 @@ static void do_sys(int n, uint16_t *a)
 		if (R[0] >= V4_NOFILE || !gfd[R[0]]) { seterr(V4_EBADF); return; }
 		if (gfd[R[0]]->kind != GF_CON) { seterr(V4_ENOTTY); return; }
 		if (n == V4_STTY) {
+			if ((a[0] & 1) || !mem_u_ok(a[0], 6, 0)) { sys_efault(); return; }
 			tnote("flags applied to the Windows console mode (echo/raw/crmod)");
-			if (!(a[0] & 1) && mem_u_ok(a[0], 6, 0))
-				tty_set(get16((uint16_t)(a[0] + 4)));
+			tty_set(get16((uint16_t)(a[0] + 4)));
 		} else {
+			if ((a[0] & 1) || !mem_u_ok(a[0], 6, 1)) { sys_efault(); return; }
 			put16(a[0], 0, 0);
 			put16(a[0], 2, ('@' << 8) | '#');
 			put16(a[0], 4, tty_get());

@@ -86,8 +86,8 @@ int load_program(const char *initial_prog, int argc, char **argv)
     if (!host_enabled)
         return -1;
 
-    if (load_errno == 2) {
-        return -2; 
+    if (load_errno == V4_ENOENT || load_errno == V4_ENOEXEC) {
+        return -2;
     }
 
     magic = has_valid_magic(initial_prog);

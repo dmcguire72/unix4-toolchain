@@ -77,6 +77,35 @@ void sym_load(FILE *f, const uint8_t *hdr)
 	}
 }
 
+void sym_load_buf(const uint8_t *raw, unsigned len)
+{
+	unsigned n, i, k;
+	sym_free();
+	if (!raw || len < 12)
+		return;
+	n = len / 12;
+	symtab = calloc(n, sizeof *symtab);
+	symraw = malloc((size_t)n * 12);
+	if (!symtab || !symraw) {
+		sym_free();
+		return;
+	}
+	memcpy(symraw, raw, (size_t)n * 12);
+	for (i = 0; i < n; i++) {
+		const uint8_t *e = raw + (size_t)i * 12;
+		const uint8_t *p = e;
+		struct sym *s = &symtab[nsyms];
+		if (p[0] == '_')
+			p++;
+		for (k = 0; k < 8 && p < e + 8 && *p; k++, p++)
+			s->name[k] = *p;
+		s->name[k] = 0;
+		s->flag = e[8] | e[9] << 8;
+		s->value = e[10] | e[11] << 8;
+		nsyms++;
+	}
+}
+
 int sym_count(void)
 {
 	return nsyms;

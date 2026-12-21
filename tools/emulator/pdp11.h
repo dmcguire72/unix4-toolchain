@@ -262,6 +262,7 @@ long guest_time_shift(void);
 int  disasm(uint16_t pc, char *out, size_t n);
 
 void sym_load(FILE *f, const uint8_t *hdr);
+void sym_load_buf(const uint8_t *raw, unsigned len);
 void sym_free(void);
 int  sym_count(void);
 const uint8_t *sym_raw(unsigned *len);

@@ -1158,7 +1158,8 @@ static void do_sys(int n, uint16_t *a)
 			}
 
 			host_fds_install();
-			if (host_enabled && strncmp(original_guest_path, "/host", 5) == 0) {
+			if (host_enabled && strncmp(original_guest_path, "/host", 5) == 0 &&
+			    (original_guest_path[5] == '/' || original_guest_path[5] == '\0')) {
 				const char *direct_path = original_guest_path + 5;
 				if (*direct_path == '\0') direct_path = "/";
 				
@@ -1286,6 +1287,7 @@ static void do_sys(int n, uint16_t *a)
 		int wh;
 		h = hostfd(R[0]);
 		if (h < 0) return;
+		if (w < 0 || w > 5) { seterr(V4_EINVAL); return; }
 		off = (w == 0 || w == 3) ? (off_t)a[0] : (off_t)(int16_t)a[0];
 		if (w > 2) off *= 512;
 		wh = (w == 0 || w == 3) ? SEEK_SET : (w == 1 || w == 4) ? SEEK_CUR : SEEK_END;
@@ -1333,8 +1335,11 @@ static void do_sys(int n, uint16_t *a)
 		h = hostfd(fd);
 		if (h < 0) return;
 		if (fisdir[fd]) {
-			putstat(a[0], &dirst[fd], lseek(h, 0, SEEK_END));
-			lseek(h, 0, SEEK_SET);
+			off_t cur = lseek(h, 0, SEEK_CUR);
+			off_t sz = lseek(h, 0, SEEK_END);
+			if (cur >= 0)
+				lseek(h, cur, SEEK_SET);
+			putstat(a[0], &dirst[fd], sz >= 0 ? (long)sz : 0);
 			return;
 		}
 		if (fstat(h, &st) < 0) { hosterr(); return; }
