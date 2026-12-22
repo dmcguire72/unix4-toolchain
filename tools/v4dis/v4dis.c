@@ -14,6 +14,34 @@ static unsigned ts, ds, bs, dbase, bbase, iend, magic;
 static int opt_addr, opt_k, opt_v, opt_sig, opt_pad = 1, opt_budget = 700;
 static bool collecting;
 
+static void *xmalloc(size_t n)
+{
+	void *p = malloc(n);
+	if (!p) {
+		fprintf(stderr, "out of memory\n");
+		exit(1);
+	}
+	return p;
+}
+
+static void *xrealloc(void *p, size_t n)
+{
+	p = realloc(p, n);
+	if (!p) {
+		fprintf(stderr, "out of memory\n");
+		exit(1);
+	}
+	return p;
+}
+
+static char *xstrdup(const char *s)
+{
+	size_t n = strlen(s) + 1;
+	char *p = xmalloc(n);
+	memcpy(p, s, n);
+	return p;
+}
+
 static const char *const as_builtin[] = {
 	".", "..", "r0", "r1", "r2", "r3", "r4", "r5", "sp", "pc", "csw",
 	"div", "ac", "mq", "mul", "sc", "sr", "nor", "lsh", "ash", "exit",
@@ -34,9 +62,8 @@ static const char *const as_builtin[] = {
 	"negf", "absf", "tstf", "movf", "movif", "movfi", "movof", "movfo",
 	"addf", "subf", "mulf", "divf", "cmpf", "modf", "movie", "movei",
 	"ldfps", "stfps", "fr0", "fr1", "fr2", "fr3", "fr4", "fr5", "als",
-	"alsc", "mpy", "mul", "div", "ash", "ashc", "dvd", "xor", "sxt",
-	"mark", "sob", ".byte", ".even", ".if", ".endif", ".globl", ".text",
-	".data", ".bss", ".comm",
+	"alsc", "mpy", "ashc", "dvd", "xor", "sxt", "mark", "sob", ".byte",
+	".even", ".if", ".endif", ".globl", ".text", ".data", ".bss", ".comm",
 	0
 };
 
@@ -48,8 +75,8 @@ static int istextc(unsigned c) {
 }
 
 static unsigned rw(unsigned a) {
-	a &= 0xffff; 
-	return img[a] | img[(a + 1) & 0xffff] << 8; 
+	a &= 0xffff;
+	return img[a] | img[(a + 1) & 0xffff] << 8;
 }
 
 static uint8_t lpr[MEM + 1];
@@ -75,8 +102,8 @@ static int name_used(const char *n)
 }
 static void name_add(const char *n)
 {
-	used = realloc(used, (nused + 1) * sizeof *used);
-	used[nused++] = strdup(n);
+	used = xrealloc(used, (size_t)(nused + 1) * sizeof *used);
+	used[nused++] = xstrdup(n);
 }
 static int is_builtin(const char *n)
 {
@@ -110,43 +137,53 @@ static void want(unsigned a, int prio)
 static int load_aout(const char *path)
 {
 	FILE *f = fopen(path, "rb");
-	uint8_t *buf;
+	uint8_t *buf = NULL;
 	long len;
 	unsigned h[8], ss, rf, off, i;
-	int undef = 0;
+	int undef = 0, rc = -1;
 
 	if (!f) {
 		perror(path);
-		return -1; 
+		return -1;
 	}
-	fseek(f, 0, SEEK_END);
-	len = ftell(f);
-	fseek(f, 0, SEEK_SET);
-	buf = malloc(len + 1);
-	if (fread(buf, 1, len, f) != (size_t)len)
-	{ 
+	if (fseek(f, 0, SEEK_END) != 0 || (len = ftell(f)) < 0 ||
+	    fseek(f, 0, SEEK_SET) != 0) {
+		perror(path);
 		fclose(f);
-		return -1; 
-	}
-	fclose(f);
-	if (len < 16) {
-		fprintf(stderr, "%s: too short\n", path);
-		return -1; 
+		return -1;
 	}
 
-	for (i = 0; i < 8; i++) 
+	if (len < 16) {
+		fprintf(stderr, "%s: too short\n", path);
+		fclose(f);
+		return -1;
+	}
+	buf = malloc((size_t)len);
+	if (!buf) {
+		fprintf(stderr, "%s: out of memory\n", path);
+		fclose(f);
+		return -1;
+	}
+	if (fread(buf, 1, (size_t)len, f) != (size_t)len) {
+		fprintf(stderr, "%s: read error\n", path);
+		fclose(f);
+		goto out;
+	}
+	fclose(f);
+
+	for (i = 0; i < 8; i++)
 		h[i] = buf[2 * i] | buf[2 * i + 1] << 8;
 
 	magic = h[0]; ts = h[1]; ds = h[2]; bs = h[3]; ss = h[4]; rf = h[7];
 
 	if (magic != 0407 && magic != 0410) {
 		fprintf(stderr, "%s: not a 0407/0410 a.out (magic %o)\n", path, magic);
-		return -1;
+		goto out;
 	}
 
 	if (16L + (long)ts + (long)ds > len) {
 		fprintf(stderr, "%s: truncated\n", path);
-		return -1; 
+		goto out;
 	}
 
 	dbase = magic == 0410 ? (ts + 8191) & ~8191u : ts;
@@ -154,7 +191,7 @@ static int load_aout(const char *path)
 
 	if (iend > 0160000) {
 		fprintf(stderr, "%s: image too large\n", path);
-		return -1;
+		goto out;
 	}
 	memcpy(img, buf + 16, ts);
 	memcpy(img + dbase, buf + 16 + ts, ds);
@@ -178,8 +215,8 @@ static int load_aout(const char *path)
 		}
 		if (name_used(nm)) continue;
 		name_add(nm);
-		sms = realloc(sms, (nsm + 1) * sizeof *sms);
-		sms[nsm].a = val; sms[nsm].n = strdup(nm);
+		sms = xrealloc(sms, (size_t)(nsm + 1) * sizeof *sms);
+		sms[nsm].a = val; sms[nsm].n = xstrdup(nm);
 		sms[nsm].ext = (fl & 040) != 0;
 		sms[nsm].primary = !named[val];
 		if (!named[val]) named[val] = sms[nsm].n; else hasal[val] = 1;
@@ -187,8 +224,10 @@ static int load_aout(const char *path)
 	}
 	if (rf != 1 && undef)
 		fprintf(stderr, "warning: %d undefined symbols; this is an unlinked object file\n", undef);
+	rc = 0;
+out:
 	free(buf);
-	return 0;
+	return rc;
 }
 
 enum { C_BAD, C_DBL, C_SGL, C_BR, C_JSR, C_RTS, C_SOB, C_SYS, C_MULDIV, C_XOR,
@@ -198,7 +237,7 @@ enum { F_DST, F_SRCAC, F_ACDST };
 struct insn {
 	unsigned pc, ir;
 	int len, cls;
-	const char *mn; 
+	const char *mn;
 	char dn[24];
 	int sm, sr, dm, dr, sx, dx, nx;
 	unsigned xw[2], xa[2];
@@ -214,6 +253,7 @@ static const char *const sysname[64] = {
 	"seek", "tell", "mount", "umount", "setuid", "getuid", "stime", 0, 0, "fstat", 0,
 	"mdate", "stty", "gtty", 0, "nice", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "signal"
 };
+
 static const uint8_t sysnargs[64] = {
 	1,0,0,2,2,2,0,0,2,2,1,2,1,0,3,2,2,1,2,2,0,3,1,0,0,0,0,0,1,0,1,1,
 	1,0,0,0,0,1,0,0,0,0,0,1,4,0,0,0,2
@@ -231,8 +271,9 @@ static int opx(struct insn *I, int mode, int reg, int *idx)
 		if (I->nx >= 2 || a + 1 >= MEM) return 0;
 		I->xa[I->nx] = a; I->xw[I->nx] = rw(a);
 		*idx = I->nx++; I->len += 2;
-	} else
+	} else {
 		*idx = -1;
+	}
 	return 1;
 }
 
@@ -242,13 +283,16 @@ static int mk_dbl(struct insn *I, const char *mn, int wr)
 	I->sm = (I->ir >> 9) & 7; I->sr = (I->ir >> 6) & 7;
 	I->dm = (I->ir >> 3) & 7; I->dr = I->ir & 7;
 	I->wdst = wr; I->byteop = mn[strlen(mn) - 1] == 'b' && strcmp(mn, "sub");
+
 	return opx(I, I->sm, I->sr, &I->sx) && opx(I, I->dm, I->dr, &I->dx);
 }
+
 static int mk_sgl(struct insn *I, const char *mn, const char *dn, int wr)
 {
 	I->cls = C_SGL; I->mn = mn; snprintf(I->dn, sizeof I->dn, "%s", dn);
 	I->dm = (I->ir >> 3) & 7; I->dr = I->ir & 7; I->wdst = wr;
 	I->byteop = (I->ir & 0100000) != 0;
+
 	return opx(I, I->dm, I->dr, &I->dx);
 }
 
@@ -280,23 +324,28 @@ static int decode(unsigned pc, struct insn *I)
 		I->term = ir == 0 || ir == 2 || ir == 6; I->implaus = !opt_k;
 		return 1;
 	}
+
 	if (ir < 0100) return 0;
+
 	if ((ir & 0177700) == 0100) {
 		if (dm == 0) return 0;
 		I->term = 1;
 		I->cls = C_JMP;
 		return mk_sgl(I, "jmp", "jmp", 0) && (I->cls = C_JMP);
 	}
+
 	if ((ir & 0177770) == 0200) {
 		I->cls = C_RTS; I->mn = "rts"; I->dr = dr; I->term = 1;
 		snprintf(I->dn, sizeof I->dn, "rts");
 		return 1;
 	}
+
 	if ((ir & 0177770) == 0230) {
 		I->cls = C_NOARG; I->implaus = !opt_k;
 		snprintf(I->dn, sizeof I->dn, "spl %d", dr);
 		return 1;
 	}
+
 	if ((ir & 0177740) == 0240) {
 		static const struct { unsigned v; const char *n; } cc[] = {
 		    {0241, "clc"}, {0242, "clv"}, {0244, "clz"}, {0250, "cln"},
@@ -318,20 +367,25 @@ static int decode(unsigned pc, struct insn *I)
 		}
 		return 1;
 	}
-	if ((ir & 0177700) == 0300)
+
+	if ((ir & 0177700) == 0300) {
 		return mk_sgl(I, "swab", "swab", 1);
+	}
+
 	if (ir >= 0400 && ir < 04000) {
 		I->cls = C_BR; I->mn = br[ir >> 8]; snprintf(I->dn, sizeof I->dn, "%s", I->mn);
 		I->hastgt = 1; I->tgt = (pc + 2 + 2 * (int8_t)(ir & 0377)) & 0xffff;
 		I->term = (ir >> 8) == 1;
 		return 1;
 	}
+
 	if ((ir & 0177000) == 04000) {
 		if (dm == 0) return 0;
 		I->cls = C_JSR; I->mn = "jsr"; I->sr = sr; snprintf(I->dn, sizeof I->dn, "jsr");
 		I->dm = dm; I->dr = dr;
 		return opx(I, dm, dr, &I->dx);
 	}
+
 	if (ir >= 05000 && ir < 010000 && (ir >> 12) == 0) {
 		k = ((ir >> 6) & 077) - 050;
 		if (k < 0 || k > 15) return 0;
@@ -346,6 +400,7 @@ static int decode(unsigned pc, struct insn *I)
 		}
 		return mk_sgl(I, k == 15 ? "sxt" : sgl[k], sgl[k], k != 7);
 	}
+
 	if ((ir >> 12) == 7) {
 		static const char *const e[8] = { "mul", "div", "ash", "ashc", "xor", 0, 0, "sob" };
 
@@ -362,17 +417,22 @@ static int decode(unsigned pc, struct insn *I)
 		I->wreg = sm != 4; I->wdst = sm == 4;
 		return opx(I, dm, dr, &I->dx);
 	}
-	if ((ir >> 12) >= 1 && (ir >> 12) <= 6)
+
+	if ((ir >> 12) >= 1 && (ir >> 12) <= 6) {
 		return mk_dbl(I, dbl[ir >> 12], (ir >> 12) != 2 && (ir >> 12) != 3);
+	}
+
 	if (ir >= 0100000 && ir < 0104000) {
 		I->cls = C_BR; I->mn = brb[(ir >> 8) & 7]; snprintf(I->dn, sizeof I->dn, "%s", I->mn);
 		I->hastgt = 1; I->tgt = (pc + 2 + 2 * (int8_t)(ir & 0377)) & 0xffff;
 		return 1;
 	}
+
 	if (ir >= 0104000 && ir < 0104400) {
 		I->cls = C_NOARG; I->implaus = 1; snprintf(I->dn, sizeof I->dn, "emt %o", ir & 0377);
 		return 1;
 	}
+
 	if (ir >= 0104400 && ir < 0105000) {
 		I->cls = C_SYS; I->sysn = ir & 077;
 		if ((ir & 0377) < 64) {
@@ -385,20 +445,25 @@ static int decode(unsigned pc, struct insn *I)
 		}
 		return 1;
 	}
+
 	if (ir >= 0105000 && ir < 0110000) {
 		k = ((ir >> 6) & 077) - 050;
 		if (k < 0 || k > 15) return 0;
 		if (k >= 12) I->implaus = 1;
 		return mk_sgl(I, k >= 12 ? NULL : sglb[k], sglb[k], k != 7);
 	}
-	if (ir >= 0110000 && ir < 0170000)
+
+	if (ir >= 0110000 && ir < 0170000) {
 		return mk_dbl(I, dblb[(ir >> 12) & 7], ((ir >> 12) & 7) != 2 && ((ir >> 12) & 7) != 3);
+	}
+
 	{
 		static const struct { unsigned m; const char *mn, *dn; int k; } ft[] = {
 		    {0170100, "ldfps", "ldfps", F_DST}, {0170200, "stfps", "stfps", F_DST},
 		    {0170300, NULL, "stst", F_DST}, {0170400, "clrf", "clrf", F_DST},
 		    {0170500, "tstf", "tstf", F_DST}, {0170600, "absf", "absf", F_DST},
 		    {0170700, "negf", "negf", F_DST}, {0, 0, 0, 0} };
+
 		static const struct { unsigned m; const char *mn, *dn; int k; } fh[] = {
 		    {0171000, "mulf", "mulf", F_SRCAC}, {0171400, "modf", "modf", F_SRCAC},
 		    {0172000, "addf", "addf", F_SRCAC}, {0172400, "movf", "ldf", F_SRCAC},
@@ -417,11 +482,14 @@ static int decode(unsigned pc, struct insn *I)
 		case 0170011: I->mn = "setd"; break;
 		case 0170012: I->mn = "setl"; break;
 		}
+
 		if (I->mn) {
 			I->cls = C_CC; snprintf(I->dn, sizeof I->dn, "%s", I->mn);
 			return 1;
 		}
+
 		if (ir < 0170100) return 0;
+
 		for (i = 0; ft[i].dn; i++)
 			if ((ir & 0177700) == ft[i].m) {
 				I->cls = C_FP; I->fpk = F_DST; I->mn = ft[i].mn;
@@ -430,6 +498,7 @@ static int decode(unsigned pc, struct insn *I)
 				I->wdst = ft[i].m != 0170500 && ft[i].m != 0170100;
 				return opx(I, dm, dr, &I->dx);
 			}
+
 		for (i = 0; fh[i].dn; i++)
 			if ((ir & 0177400) == fh[i].m) {
 				I->cls = C_FP; I->fpk = fh[i].k; I->mn = fh[i].mn; I->ac = sr & 3;
@@ -480,11 +549,11 @@ static int static_target(const struct insn *I, unsigned *t)
 {
 	if (I->dm == 6 && I->dr == 7) {
 		*t = (I->xa[I->dx] + 2 + I->xw[I->dx]) & 0xffff;
-		return 1; 
+		return 1;
 	}
 	if (I->dm == 3 && I->dr == 7) {
 		*t = I->xw[I->dx];
-		return 1; 
+		return 1;
 	}
 	return 0;
 }
@@ -587,11 +656,12 @@ static int takes_string(unsigned ent, int reg)
 
 static unsigned str_len(unsigned a)
 {
-	unsigned n = a;
+	unsigned n = a, end;
 
 	while (n < ts && img[n]) n++;
 	if (n >= ts) return 0;
-	return ((n + 2) & ~1u) - a;
+	end = (n + 2) & ~1u;
+	return end <= ts ? end - a : 0;
 }
 
 static unsigned inline_str(unsigned ent, int reg, unsigned a, int *noret)
@@ -647,7 +717,7 @@ static int callee_args(unsigned ent, int reg, int *ex)
 {
 	struct cs st[64], s;
 	struct { unsigned a; int o[8]; } seen[700];
-	int nst = 0, nseen = 0, steps = 0, nex = 0, i, k;
+	int nst = 0, nseen = 0, steps = 0, nex = 0, trunc = 0, i, k;
 
 	for (i = 0; i < nccache; i++)
 		if (ccache[i].ent == ent && ccache[i].reg == reg) {
@@ -657,19 +727,20 @@ static int callee_args(unsigned ent, int reg, int *ex)
 	if (ent >= ts || (ent & 1)) return 0;
 	for (i = 0; i < 8; i++) st[0].off[i] = UNKO;
 	st[0].off[reg] = 0; st[0].a = ent; nst = 1;
-	while (nst && steps < 1500) {
+	while (nst && !trunc) {
 		s = st[--nst];
 		for (;;) {
 			struct insn I;
 			int dup = 0;
 
-			if (++steps > 1500) break;
+			if (++steps > 1500) { trunc = 1; break; }
 			for (i = 0; i < nseen; i++)
 				if (seen[i].a == s.a && !memcmp(seen[i].o, s.off, sizeof s.off)) {
 					dup = 1;
-					break; 
+					break;
 				}
-			if (dup || nseen >= 700) break;
+			if (dup) break;
+			if (nseen >= 700) { trunc = 1; break; }
 			seen[nseen].a = s.a; memcpy(seen[nseen++].o, s.off, sizeof s.off);
 			if (!decode_ok(s.a, &I)) break;
 			cs_effect(&s, &I);
@@ -689,16 +760,24 @@ static int callee_args(unsigned ent, int reg, int *ex)
 					break;
 				}
 				if (I.cls == C_BR) {
-					if (!I.term && nst < 63) {
-						st[nst] = s;
-						st[nst++].a = nxt; 
+					if (!I.term) {
+						if (nst < 63) {
+							st[nst] = s;
+							st[nst++].a = nxt;
+						} else {
+							trunc = 1;
+							break;
+						}
 					}
 					s.a = I.tgt; continue;
 				}
 				if (I.cls == C_SOB) {
 					if (nst < 63) {
 						st[nst] = s;
-						st[nst++].a = nxt; 
+						st[nst++].a = nxt;
+					} else {
+						trunc = 1;
+						break;
 					}
 					s.a = I.tgt; continue;
 				}
@@ -713,8 +792,8 @@ static int callee_args(unsigned ent, int reg, int *ex)
 					}
 				}
 				if (I.cls == C_JMP && static_target(&I, &t)) {
-					s.a = t; 
-					continue; 
+					s.a = t;
+					continue;
 				}
 				if (I.cls == C_RTS || I.term) break;
 				if (I.cls == C_SYS) nxt += 2 * (I.sysn < 49 ? sysnargs[I.sysn] : 0);
@@ -722,12 +801,13 @@ static int callee_args(unsigned ent, int reg, int *ex)
 			}
 		}
 	}
+	if (trunc) nex = 0;
 	for (i = 0; i < nex; i++)
 		for (k = i + 1; k < nex; k++)
 			if (ex[k] < ex[i]) {
-				int t = ex[i]; 
-				ex[i] = ex[k]; 
-				ex[k] = t; 
+				int t = ex[i];
+				ex[i] = ex[k];
+				ex[k] = t;
 			}
 	if (nccache < 256) {
 		ccache[nccache].ent = ent; ccache[nccache].reg = reg; ccache[nccache].n = nex;
@@ -738,12 +818,19 @@ static int callee_args(unsigned ent, int reg, int *ex)
 	return nex;
 }
 
-static struct jent { unsigned a; int len, type, wf; } jn[20000];
-static int njn;
+#define GROW(ptr, n, cap) do { \
+	if ((n) >= (cap)) { \
+		(cap) = (cap) ? (cap) * 2 : 1024; \
+		(ptr) = xrealloc((ptr), (size_t)(cap) * sizeof *(ptr)); \
+	} \
+} while (0)
+
+static struct jent { unsigned a; int len, type, wf; } *jn;
+static int njn, jn_cap;
 static uint8_t tcov[MEM + 2];
-static unsigned jcalls[4096]; static int njc;
-static struct { unsigned a; int tbl; } jw[4096]; static int njw;
-static unsigned wq[8192]; static int wqn;
+static unsigned *jcalls; static int njc, jc_cap;
+static struct { unsigned a; int tbl; } *jw; static int njw, jw_cap;
+static unsigned *wq; static int wqn, wq_cap;
 static uint8_t specfail[MEM + 2];
 static int stat_spec_ok, stat_spec_bad, walk_rts;
 
@@ -751,9 +838,10 @@ static int jadd(unsigned a, int len, int type, int wf)
 {
 	int k;
 
-	if (a + len > MEM || njn >= 20000) return 0;
+	if (len <= 0 || a > ts || (unsigned)len > ts - a) return 0;
 	for (k = 0; k < len; k++)
 		if (cov[a + k] || tcov[a + k]) return 0;
+	GROW(jn, njn, jn_cap);
 	tcov[a] = type == I_INSN ? 2 : 3;
 	for (k = 1; k < len; k++) tcov[a + k] = 1;
 	jn[njn].a = a; jn[njn].len = len; jn[njn].type = type; jn[njn].wf = wf;
@@ -761,18 +849,17 @@ static int jadd(unsigned a, int len, int type, int wf)
 	return 1;
 }
 static void wpush(unsigned a) {
-	if (wqn < 8192) 
-		wq[wqn++] = a; 
+	GROW(wq, wqn, wq_cap);
+	wq[wqn++] = a;
 }
 static void jcall(unsigned t) {
-	if (njc < 4096) 
-		jcalls[njc++] = t; 
+	GROW(jcalls, njc, jc_cap);
+	jcalls[njc++] = t;
 }
 static void jwant(unsigned t, int tbl) {
-	if (njw < 4096) {
-		jw[njw].a = t;
-		jw[njw++].tbl = tbl; 
-	} 
+	GROW(jw, njw, jw_cap);
+	jw[njw].a = t;
+	jw[njw++].tbl = tbl;
 }
 
 static void rollback(void)
@@ -790,7 +877,7 @@ static void commit(void)
 
 		for (k = 0; k < j->len; k++) {
 			tcov[j->a + k] = 0;
-			cov[j->a + k] = I_BODY; 
+			cov[j->a + k] = I_BODY;
 		}
 		cov[j->a] = j->type; ilen[j->a] = j->len; wfl[j->a] = j->wf;
 	}
@@ -799,8 +886,8 @@ static void commit(void)
 
 	for (i = 0; i < njw; i++) {
 		want(jw[i].a, 2);
-		if (jw[i].tbl) 
-			tblt[jw[i].a] = 1; 
+		if (jw[i].tbl)
+			tblt[jw[i].a] = 1;
 	}
 	njn = 0; njc = 0; njw = 0;
 }
@@ -822,25 +909,25 @@ static int walk(unsigned start, int spec, int minins)
 			int fall;
 
 			if ((a & 1) || a >= ts) {
-				bad = 1; 
-				break; 
+				bad = 1;
+				break;
 			}
 			if (cov[a] == I_INSN || tcov[a] == 2) break;
 			if (cov[a] || tcov[a]) {
-				bad = 1; 
-				break; 
+				bad = 1;
+				break;
 			}
 			if (!decode_ok(a, &I)) {
-				bad = 1; 
-				break; 
+				bad = 1;
+				break;
 			}
 			if (spec && implausible(&I)) {
-				bad = 1; 
-				break; 
+				bad = 1;
+				break;
 			}
 			if (!jadd(a, I.len, I_INSN, 0)) {
-				bad = 1; 
-				break; 
+				bad = 1;
+				break;
 			}
 			ninsn++; cmpage++;
 			if (I.cls == C_RTS) walk_rts = 1;
@@ -848,7 +935,7 @@ static int walk(unsigned start, int spec, int minins)
 			if (I.cls == C_DBL && I.mn && !strcmp(I.mn, "cmp") && I.sm == 0 &&
 			    I.dm == 2 && I.dr == 7) {
 					cmpn = I.xw[I.dx];
-					cmpage = 0; 
+					cmpage = 0;
 				}
 			switch (I.cls) {
 			case C_BR: case C_SOB:
@@ -859,8 +946,9 @@ static int walk(unsigned start, int spec, int minins)
 				int i, n = I.sysn < 49 ? sysnargs[I.sysn] : 0;
 				for (i = 0; i < n; i++, nxt += 2)
 					if (!jadd(nxt, 2, I_WORD, (sysptr[I.sysn] >> i) & 1 ? 2 : 3)) {
-						bad = 1; 
-						break; 
+						bad = 1;
+						fall = 0;
+						break;
 					}
 				break;
 			}
@@ -870,7 +958,7 @@ static int walk(unsigned start, int spec, int minins)
 				if (static_target(&I, &t)) {
 					if (t < ts) {
 						wpush(t);
-						if (I.cls == C_JSR) 
+						if (I.cls == C_JSR)
 							jcall(t);
 						else jwant(t, 0);
 					}
@@ -880,21 +968,28 @@ static int walk(unsigned start, int spec, int minins)
 					if (I.cls == C_JSR && I.sr != 7 && t < ts)
 						n = inline_str(t, I.sr, nxt, &noret);
 					if (n) {
-						if (!jadd(nxt, n, I_STR, 0)) bad = 1;
+						if (!jadd(nxt, n, I_STR, 0)) {
+							bad = 1;
+							fall = 0;
+						}
 						nxt += n;
 						if (noret) fall = 0;
 					} else if (I.cls == C_JSR && I.sr != 7 && t < ts) {
-						int ex[6] = { 0 }, nex = callee_args(t, I.sr, ex), i;
+						int ex[6] = { 0 }, nex = callee_args(t, I.sr, ex), i, ok = 1;
 
 						if (nex) {
 							for (i = 0; i < ex[0] / 2; i++)
 								if (!jadd(a + I.len + 2 * i, 2, I_WORD, 3)) {
-									bad = 1; 
-									break; 
+									bad = 1;
+									ok = 0;
+									fall = 0;
+									break;
 								}
-							for (i = 1; i < nex; i++) 
-								wpush(a + I.len + ex[i]);
-							nxt = a + I.len + ex[0];
+							if (ok) {
+								for (i = 1; i < nex; i++)
+									wpush(a + I.len + ex[i]);
+								nxt = a + I.len + ex[0];
+							}
 						}
 					}
 				} else if (I.cls == C_JMP && I.dm == 7 && I.dr != 7 &&
@@ -940,6 +1035,8 @@ static int walk(unsigned start, int spec, int minins)
 		stat_spec_bad++;
 		return 0;
 	}
+	if (bad && !spec && opt_v)
+		fprintf(stderr, "warning: entry walk at %06o hit invalid/conflicting code\n", start);
 	if (spec) stat_spec_ok++;
 	if (ninsn) jcall(start);
 	commit();
@@ -1082,9 +1179,17 @@ static int uses_r0(const struct insn *K)
 		if (K->sr == 0) return 1;
 		if (K->dr == 0) return K->dm != 0 || op != 1;
 		return 0;
-	case C_SGL: case C_FP: case C_JMP:
+	case C_SGL:
 		if (K->dr != 0) return 0;
-		return K->dm != 0 || (K->ir & 077700) != 050000;
+		return K->dm != 0 || (K->ir & 0177700) != 0005000;
+	case C_JMP:
+		return K->dr == 0;
+	case C_FP:
+		if (K->dr != 0) return 0;
+		if (K->dm != 0) return 1;
+		return (K->ir & 0177700) == 0170100 ||
+		       (K->ir & 0177400) == 0176400 ||
+		       (K->ir & 0177400) == 0177000;
 	case C_MULDIV: case C_XOR:
 		return K->sr == 0 || K->dr == 0;
 	case C_JSR:
@@ -1159,22 +1264,22 @@ static const char *sref(int kind, unsigned v)
 	v &= 0xffff;
 	if (nosym) return NULL;
 	switch (kind) {
-	case K_BR: 
+	case K_BR:
 		ok = v < ts && !(v & 1);
-		prio = 4; 
+		prio = 4;
 		break;
-	case K_CALL: 
-	case K_CPTR: 
+	case K_CALL:
+	case K_CPTR:
 		ok = v < ts;
 		prio = 2;
 		break;
-	case K_PCREL: 
-		ok = in_seg(v) && v <= iend; 
+	case K_PCREL:
+		ok = in_seg(v) && v <= iend;
 		break;
 	case K_SPTR:
 		ok = v >= 2 && in_seg(v) && v < iend;
 		break;
-	default: 
+	default:
 		ok = looks_addr(v, kind);
 		break;
 	}
@@ -1208,14 +1313,14 @@ static void fmt_op(char *o, const struct insn *I, int mode, int reg, int xi, int
 		if (fpr && reg < 6) sprintf(o, "fr%d", reg);
 		else strcpy(o, rn[reg]);
 		return;
-	case 1: 
+	case 1:
 		sprintf(o, "(%s)", rn[reg]);
 		return;
 	case 2:
 		if (reg == 7) {
 			s = sref(K_IMM, x);
 			if (!s) {
-			 	num(t, x);
+				num(t, x);
 				s = t;
 			}
 			sprintf(o, "$%s", s);
@@ -1231,10 +1336,10 @@ static void fmt_op(char *o, const struct insn *I, int mode, int reg, int xi, int
 			sprintf(o, "*$%s", s);
 		} else sprintf(o, "*(%s)+", rn[reg]);
 		return;
-	case 4: 
+	case 4:
 		sprintf(o, "-(%s)", rn[reg]);
 		return;
-	case 5: 
+	case 5:
 		sprintf(o, "*-(%s)", rn[reg]);
 		return;
 	}
@@ -1246,7 +1351,7 @@ static void fmt_op(char *o, const struct insn *I, int mode, int reg, int xi, int
 		else {
 			num(t, x);
 			if (mode == 7 && x == 052) strcpy(t, "0+052");
-		    sprintf(o, "%s%s(pc)", mode == 7 ? "*" : "", t);
+			sprintf(o, "%s%s(pc)", mode == 7 ? "*" : "", t);
 		}
 	} else {
 		s = sref(K_INDEX, x);
@@ -1333,10 +1438,10 @@ static int build(const struct insn *I, char *o, size_t n)
 			sprintf(o, "sys\t%s", t);
 		}
 		break;
-	case C_MARK: 
+	case C_MARK:
 		sprintf(o, "mark\t%o", I->ir & 077);
 		break;
-	default: 
+	default:
 		sprintf(o, "%s", mn);
 		break;
 	}
@@ -1467,7 +1572,7 @@ static void emit_gap(unsigned a, unsigned b)
 
 	while (a < b) {
 		if (str_at(a, b, &n, &term)) {
-			char *t = malloc(2 * n + 8), *p = t;
+			char *t = xmalloc(2 * n + 8), *p = t;
 			unsigned k;
 
 			*p++ = '<';
@@ -1529,7 +1634,7 @@ static void emit_str(unsigned a, unsigned len)
 		emit_gap(a, a + len);
 		return;
 	}
-	p = t = malloc(2 * n + 16);
+	p = t = xmalloc(2 * n + 16);
 	*p++ = '<';
 	for (k = 0; k < n; k++) {
 		unsigned c = img[a + k];
@@ -1574,11 +1679,11 @@ static void emit_seg(unsigned from, unsigned to)
 		print_labels(a);
 		if (cov[a] == I_INSN) {
 			emit_insn(a);
-			a += ilen[a]; 
+			a += ilen[a];
 		}
 		else if (cov[a] == I_WORD) {
 			emit_word(a);
-			a += 2; 
+			a += 2;
 		}
 		else if (cov[a] == I_STR) {
 			unsigned k;
@@ -1594,7 +1699,7 @@ static void emit_seg(unsigned from, unsigned to)
 		else {
 			unsigned b = nextbound(a, to);
 			emit_gap(a, b);
-			a = b; 
+			a = b;
 		}
 	}
 }
@@ -1676,15 +1781,17 @@ static void finalize_labels(void)
 
 			while (cov[s] == I_BODY) s--;
 			if (cov[s] == I_STR && lpr[a] <= 3) break;
-			if (lpr[a] <= 3) demote_item(s);
-			else {
+			if (lpr[a] <= 3) {
+				demote_item(s);
+			} else {
 				lpr[a] = 0;
 				break;
 			}
 		}
 	}
+
 	ncand = 0;
-	cand = malloc((iend + 2) * sizeof *cand);
+	cand = xmalloc((size_t)(iend + 2) * sizeof *cand);
 	for (a = 0; a <= iend; a++) if (lpr[a]) cand[ncand++] = a;
 	qsort(cand, ncand, sizeof *cand, cmp_cand);
 	for (i = 0; i < ncand; i++) {
@@ -1692,27 +1799,30 @@ static void finalize_labels(void)
 		int c = 1;
 
 		if (hasal[x]) {
-			int j; 
+			int j;
 			for (j = 0; j < nsm; j++)
 				if (sms[j].a == x && !sms[j].primary)
 					c++;
 		}
+
 		if (cost + c > opt_budget) {
 			lpr[x] = 0;
 			continue;
 		}
+
 		cost += c; kept++;
 	}
+
 	for (a = 0; a <= iend; a++) {
 		if (!lpr[a]) continue;
 		if (named[a]) {
-			lname[a] = named[a]; 
-			continue; 
+			lname[a] = named[a];
+			continue;
 		}
 		sprintf(nm, "%c%06o", callt[a] ? 'F' : a < ts ? 'L' : a < bbase ? 'D' : 'B', a);
 		while (name_used(nm)) nm[0] = nm[0] == 'Z' ? 'Y' : 'Z';
 		name_add(nm);
-		lname[a] = strdup(nm);
+		lname[a] = xstrdup(nm);
 	}
 	if (opt_v) fprintf(stderr, "labels: %d wanted, %d kept (budget %d)\n", ncand, kept, opt_budget);
 }
