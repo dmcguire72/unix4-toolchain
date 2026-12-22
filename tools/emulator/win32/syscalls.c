@@ -47,7 +47,6 @@ int win_errno(DWORD e)
 V4_NORETURN void v4_exit(int code)
 {
 	fflush(NULL);
-	tty_restore();
 	ExitProcess((UINT)code);
 }
 
@@ -924,6 +923,8 @@ void v4sys(int n)
 			tr_line("+++ exited with %u +++", r0in & 0377);
 		}
 	}
+	empty_is_cwd = n == V4_OPEN || n == V4_STAT || n == V4_CHDIR ||
+	    n == V4_CHMOD || n == V4_CHOWN;
 	do_sys(n, a);
 	if (traced) {
 		fdnote(n);

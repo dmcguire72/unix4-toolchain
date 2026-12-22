@@ -190,12 +190,37 @@ void guest_str(uint16_t a, char *out, size_t n)
 	out[i] = 0;
 }
 
+int empty_is_cwd;
+
+static int check_dir(const char **comp, const size_t *clen, int n)
+{
+	static wchar_t h[HPATH_MAX];
+	char g[GPATH_MAX];
+	size_t o = 0;
+	DWORD a;
+	int i, k;
+
+	for (i = 0; i < n; i++) {
+		if (o + clen[i] + 2 > GPATH_MAX) return -1;
+		g[o++] = '/';
+		memcpy(g + o, comp[i], clen[i]);
+		o += clen[i];
+	}
+	g[o] = 0;
+	k = gpath_map(g, h);
+	if (k < 0) return -1;
+	if (k != HK_REAL) return 0;
+	a = GetFileAttributesW(h);
+	if (a == INVALID_FILE_ATTRIBUTES) return -1;
+	return (a & FILE_ATTRIBUTE_DIRECTORY) ? 0 : -2;
+}
+
 int gpath_abs(const char *in, char *out)
 {
 	char buf[GPATH_MAX * 2];
 	const char *comp[512];
 	size_t clen[512];
-	int top = 0, i;
+	int top = 0, ncwd, i;
 	const char *p;
 	size_t o = 0;
 
@@ -203,15 +228,25 @@ int gpath_abs(const char *in, char *out)
 	if (in[0] == '/') snprintf(buf, sizeof buf, "%s", in);
 	else snprintf(buf, sizeof buf, "%s/%s", g_cwd, in);
 
+	ncwd = 0;
+	if (in[0] != '/')
+		for (p = g_cwd; *p; p++)
+			if (*p != '/' && (p == g_cwd || p[-1] == '/')) ncwd++;
+
 	for (p = buf; *p; ) {
 		size_t l;
 
 		while (*p == '/') p++;
 		if (!*p) break;
 		l = strcspn(p, "/");
+
+		if (((l == 1 && p[0] == '.') || (l == 2 && !memcmp(p, "..", 2))) &&
+		    top > ncwd && (i = check_dir(comp, clen, top)) != 0)
+			return i;
 		if (l == 1 && p[0] == '.') {
 		} else if (l == 2 && p[0] == '.' && p[1] == '.') {
 			if (top > 0) top--;
+			if (ncwd > top) ncwd = top;
 		} else {
 			if (top >= 512) return -1;
 			comp[top] = p;
@@ -320,22 +355,30 @@ int gpath_map(const char *g, wchar_t *out)
 	}
 
 	while (*rest) {
-		size_t l, save;
+		size_t l, nl, save;
 
 		while (*rest == '/') rest++;
 		if (!*rest) break;
 		l = strcspn(rest, "/");
 		save = o;
 		if (append_comp(out, &o, rest, l) < 0) return -V4_ENOENT;
-		if (looks_like_alias(rest, l) && save > 0 &&
+
+		nl = l;
+		if (l > 14 && !host_enabled &&
+		    GetFileAttributesW(out) == INVALID_FILE_ATTRIBUTES) {
+			nl = 14;
+			o = save;
+			if (append_comp(out, &o, rest, nl) < 0) return -V4_ENOENT;
+		}
+		if (looks_like_alias(rest, nl) && save > 0 &&
 		    GetFileAttributesW(out) == INVALID_FILE_ATTRIBUTES) {
 			struct unalias_ctx *u = malloc(sizeof *u);
 			wchar_t *parent = malloc(HPATH_MAX * sizeof(wchar_t));
 			char want[16];
 
 			if (u && parent) {
-				memcpy(want, rest, l);
-				want[l] = 0;
+				memcpy(want, rest, nl);
+				want[nl] = 0;
 				u->want = want;
 				u->ok = 0;
 				memcpy(parent, out, save * sizeof(wchar_t));
@@ -363,8 +406,12 @@ int guest_path(uint16_t a, char *gabs, wchar_t *host)
 {
 	char raw[GPATH_MAX];
 
+	int r;
+
 	guest_str(a, raw, sizeof raw);
-	if (gpath_abs(raw, gabs) < 0) return -V4_ENOENT;
+	if (!raw[0] && empty_is_cwd) strcpy(raw, ".");
+	r = gpath_abs(raw, gabs);
+	if (r < 0) return r == -2 ? -V4_ENOTDIR : -V4_ENOENT;
 	return gpath_map(gabs, host);
 }
 

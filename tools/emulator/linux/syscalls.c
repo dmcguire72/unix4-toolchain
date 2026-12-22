@@ -102,7 +102,6 @@ static void unalias_path(char *path)
 	const char *p = path;
 	size_t o = 0;
 
-	if (!strchr(path, '~')) return;
 	if (*p == '/') { out[o++] = '/'; while (*p == '/') p++; }
 	out[o] = 0;
 	while (*p) {
@@ -112,6 +111,14 @@ static void unalias_path(char *path)
 		if (l >= sizeof comp) return;
 		memcpy(comp, p, l);
 		comp[l] = 0;
+		if (l > 14 && !host_enabled) {
+			char probe[PATH_MAX * 2];
+
+			snprintf(probe, sizeof probe, "%s%s", out, comp);
+			if (jail_entry(probe, sizeof probe) == 0 &&
+			    lstat(probe, &st) != 0 && errno == ENOENT)
+				comp[14] = 0;
+		}
 		if (l && looks_like_alias(comp)) {
 			char probe[PATH_MAX * 2];
 
@@ -185,6 +192,31 @@ static inline uint32_t guest_now(void)
 	return h2g_time(time(NULL)) + (uint32_t)time_off;
 }
 
+static int empty_is_cwd;
+
+static int is_guest_dir(const char *p)
+{
+	char tmp[PATH_MAX * 2];
+	struct stat st;
+
+	snprintf(tmp, sizeof tmp, "%s", p);
+	unalias_path(tmp);
+	return jail_follow(tmp, sizeof tmp) == 0 && stat(tmp, &st) == 0 &&
+	    S_ISDIR(st.st_mode);
+}
+
+static void join_path(char *out, const char *const *stack, int top)
+{
+	int j;
+
+	snprintf(out, PATH_MAX * 2, "%s", strcmp(root, "/") ? root : "");
+	for (j = 0; j < top; j++) {
+		size_t cur = strlen(out);
+		snprintf(out + cur, (PATH_MAX * 2) - cur, "/%s", stack[j]);
+	}
+	if (!out[0]) strcpy(out, "/");
+}
+
 static void mappath_nl(uint16_t a, char *out)
 {
 	char tmp[PATH_MAX];
@@ -196,8 +228,11 @@ static void mappath_nl(uint16_t a, char *out)
 	tmp[i] = 0;
 
 	if (tmp[0] == '\0') {
-		out[0] = '\0';
-		return;
+		if (!empty_is_cwd) {
+			out[0] = '\0';
+			return;
+		}
+		strcpy(tmp, ".");
 	}
 
 	if (root[0] == '\0') {
@@ -211,7 +246,17 @@ static void mappath_nl(uint16_t a, char *out)
 
 	if (tmp[0] != '/') {
 		if (getcwd(cwd_buf, sizeof cwd_buf) == NULL) {
-			snprintf(cwd_buf, sizeof cwd_buf, "%s", root);
+			ssize_t n = readlink("/proc/self/cwd", cwd_buf,
+			    sizeof cwd_buf - 1);
+			char *d;
+
+			if (n < 0 || strncmp(tmp, "..", 2) != 0 ||
+			    (tmp[2] != '/' && tmp[2] != '\0')) {
+				out[0] = '\0';
+				return;
+			}
+			cwd_buf[n] = 0;
+			if ((d = strstr(cwd_buf, " (deleted)")) != NULL) *d = 0;
 		}
 		size_t rlen = strlen(root);
 		int is_root_slash = (strcmp(root, "/") == 0);
@@ -240,35 +285,28 @@ static void mappath_nl(uint16_t a, char *out)
 	tmp_buf[sizeof(tmp_buf) - 1] = '\0';
 	char *saveptr2;
 	char *tok = strtok_r(tmp_buf, "/", &saveptr2);
+	int ncwd = top;
 	while (tok) {
-		if (strcmp(tok, ".") == 0 || tok[0] == '\0') {
-		} else if (strcmp(tok, "..") == 0) {
-			if (top > 0)
-				top--;
-		} else {
-			if (top < 1024)
-				stack[top++] = tok;
+		int dot = strcmp(tok, ".") == 0, dotdot = strcmp(tok, "..") == 0;
+
+		if ((dot || dotdot) && top > ncwd) {
+			join_path(out, stack, top);
+			if (!is_guest_dir(out)) {
+				size_t cur = strlen(out);
+				snprintf(out + cur, (PATH_MAX * 2) - cur, "/.");
+				return;
+			}
+		}
+		if (dotdot) {
+			if (top > 0) top--;
+			if (ncwd > top) ncwd = top;
+		} else if (!dot) {
+			if (top < 1024) stack[top++] = tok;
 		}
 		tok = strtok_r(NULL, "/", &saveptr2);
 	}
 
-	if (strcmp(root, "/") == 0) {
-		if (top == 0) {
-			strcpy(out, "/");
-		} else {
-			out[0] = '\0';
-			for (int j = 0; j < top; j++) {
-				size_t cur = strlen(out);
-				snprintf(out + cur, (PATH_MAX * 2) - cur, "/%s", stack[j]);
-			}
-		}
-	} else {
-		snprintf(out, PATH_MAX * 2, "%s", root);
-		for (int j = 0; j < top; j++) {
-			size_t cur = strlen(out);
-			snprintf(out + cur, (PATH_MAX * 2) - cur, "/%s", stack[j]);
-		}
-	}
+	join_path(out, stack, top);
 }
 
 void mappath(uint16_t a, char *out)
@@ -414,7 +452,15 @@ static inline int allocfd(int h)
 
 static inline void closehost(int h)
 {
-	if (h > 2) close(h);
+	int null;
+
+	if (h > 2) { close(h); return; }
+	if (h == 2 && (trace || crash_trace)) return;
+	null = open("/dev/null", O_RDWR);
+	if (null >= 0) {
+		dup2(null, h);
+		if (null != h) close(null);
+	}
 }
 
 static inline uint16_t ino16(ino_t i)
@@ -556,6 +602,12 @@ void syscalls_init(void)
 	g_ruid = (uint8_t)getuid();
 	g_gid  = (uint8_t)getegid();
 	g_rgid = (uint8_t)getgid();
+
+	for (tty_fd = 0; tty_fd <= 2; tty_fd++)
+		if (tcgetattr(tty_fd, &tty_orig) == 0) {
+			tty_saved = 1;
+			break;
+		}
 }
 
 static inline int proc_is_us(pid_t p)
@@ -643,7 +695,7 @@ static void putstat(uint16_t ub, const struct stat *st, long size)
 
 void tty_restore(void)
 {
-	if (tty_saved) tcsetattr(tty_fd, TCSANOW, &tty_orig);
+	if (!is_child && tty_saved) tcsetattr(tty_fd, TCSANOW, &tty_orig);
 }
 
 static inline uint16_t tty_get_flags(int h)
@@ -663,12 +715,6 @@ static inline void tty_set_flags(int h, uint16_t f)
 	struct termios t;
 
 	if (tcgetattr(h, &t) < 0) return;
-	if (!tty_saved) {
-		tty_orig = t;
-		tty_saved = 1;
-		tty_fd = h;
-		atexit(tty_restore);
-	}
 	if (f & TTY_ECHO) t.c_lflag |= ECHO; else t.c_lflag &= ~ECHO;
 	if (f & TTY_RAW) {
 		t.c_lflag &= ~(ICANON | ISIG);
@@ -1009,7 +1055,11 @@ static void do_sys(int n, uint16_t *a)
 		else {
 			int sg = host_to_guest_sig(WTERMSIG(st));
 
-			R[1] = (sg ? sg : V4_SIGKIL) | (WCOREDUMP(st) ? 0200 : 0);
+			if (!sg) sg = V4_SIGKIL;
+			R[1] = sg;
+			if ((sg >= V4_SIGQIT && sg <= V4_SIGFPT) ||
+			    (sg >= V4_SIGBUS && sg < V4_NSIG))
+				R[1] |= 0200;
 		}
 		return;
 	}
@@ -1291,8 +1341,15 @@ static void do_sys(int n, uint16_t *a)
 		off = (w == 0 || w == 3) ? (off_t)a[0] : (off_t)(int16_t)a[0];
 		if (w > 2) off *= 512;
 		wh = (w == 0 || w == 3) ? SEEK_SET : (w == 1 || w == 4) ? SEEK_CUR : SEEK_END;
-		if (lseek(h, off, wh) < 0)
+		if (lseek(h, off, wh) < 0) {
+			struct stat st;
+			int e = errno;
+
+			if (e == ESPIPE && fstat(h, &st) == 0 && S_ISCHR(st.st_mode))
+				return;
+			errno = e;
 			hosterr();
+		}
 		return;
 	}
 	case V4_MOUNT: {
@@ -1557,6 +1614,8 @@ void v4sys(int n)
 			tr_line("+++ exited with %u +++", r0in & 0377);
 		}
 	}
+	empty_is_cwd = n == V4_OPEN || n == V4_STAT || n == V4_CHDIR ||
+	    n == V4_CHMOD || n == V4_CHOWN;
 	do_sys(n, a);
 	jail_release();
 	if (traced) {

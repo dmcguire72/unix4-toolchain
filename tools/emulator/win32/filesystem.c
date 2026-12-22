@@ -227,10 +227,6 @@ void tty_set(uint16_t f)
 	DWORD m;
 
 	if (!GetConsoleMode(in, &m)) return;
-	if (!tty_saved) {
-		tty_orig = m;
-		tty_saved = 1;
-	}
 	if (f & 040) {
 		m &= ~(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_PROCESSED_INPUT);
 		tty_raw_echo = (f & 010) != 0;
@@ -244,9 +240,14 @@ void tty_set(uint16_t f)
 	SetConsoleMode(in, m);
 }
 
+void tty_save(void)
+{
+	tty_saved = GetConsoleMode(con_in(), &tty_orig) != 0;
+}
+
 void tty_restore(void)
 {
-	if (tty_saved) SetConsoleMode(con_in(), tty_orig);
+	if (!is_child && tty_saved) SetConsoleMode(con_in(), tty_orig);
 }
 
 int gf_read(struct gfile *f, uint8_t *dst, uint32_t n)

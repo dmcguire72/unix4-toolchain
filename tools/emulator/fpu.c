@@ -630,6 +630,7 @@ FORCE_INLINE void fstep_do(uint16_t ir, int kind)
 		fpN = e >> 15;
 		fpZ = e == 0;
 		fpV = fpC = 0;
+		fN = fpN; fZ = fpZ; fV = fC = 0;
 		getop(dm, dr, 0);
 		store(e, 0);
 		return;
@@ -679,6 +680,7 @@ FORCE_INLINE void fstep_do(uint16_t ir, int kind)
 		fpZ = x == 0;
 		fpV = 0;
 		fpC = c;
+		fN = fpN; fZ = fpZ; fV = 0; fC = c;
 		if (c) fp_raise(FEC_ICVT);
 		int_write(dm, dr, len, x);
 		return;

@@ -12,7 +12,6 @@ static UINT saved_out_cp;
 
 static void restore_console(void)
 {
-	tty_restore();
 	if (saved_out_cp) SetConsoleOutputCP(saved_out_cp);
 }
 
@@ -174,6 +173,7 @@ int main(void)
 
 	saved_out_cp = GetConsoleOutputCP();
 	if (saved_out_cp) SetConsoleOutputCP(CP_UTF8);
+	tty_save();
 	atexit(restore_console);
 	files_init_std();
 	signals_init();

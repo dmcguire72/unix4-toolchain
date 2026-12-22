@@ -36,20 +36,31 @@ static inline void host_handler(int hs)
 	if (g) sig_pending |= 1 << g;
 }
 
+static void host_fault_handler(int hs, siginfo_t *si, void *uc)
+{
+	if (si->si_code > 0 && si->si_code != SI_KERNEL) {
+		signal(hs, SIG_DFL);
+		return;
+	}
+	host_handler(hs);
+	(void)uc;
+}
+
 void sig_set(int g, uint16_t h)
 {
 	struct sigaction sa;
 	int hs = guest_to_host_sig(g);
 
 	if (!hs || g == V4_SIGKIL) return;
-	if (g == V4_SIGINS || g == V4_SIGTRC || g == V4_SIGFPT ||
-	    g == V4_SIGBUS || g == V4_SIGSEG)
-		return;
 	memset(&sa, 0, sizeof sa);
 	sigemptyset(&sa.sa_mask);
 	sa.sa_flags = 0;
 	if (h & 1) sa.sa_handler = SIG_IGN;
-	else if (h) sa.sa_handler = host_handler;
+	else if (h && (hs == SIGILL || hs == SIGTRAP || hs == SIGFPE ||
+	    hs == SIGBUS || hs == SIGSEGV)) {
+		sa.sa_sigaction = host_fault_handler;
+		sa.sa_flags = SA_SIGINFO;
+	} else if (h) sa.sa_handler = host_handler;
 	else sa.sa_handler = SIG_DFL;
 	sigaction(hs, &sa, NULL);
 }
@@ -151,7 +162,6 @@ static inline void deliver(int g)
 		sigtab[g] = 0;
 		SP -= 2; wrw(SP, old_ps);
 		SP -= 2; wrw(SP, old_pc);
-		fT = 0;
 		PC = h;
 		return;
 	}
@@ -160,6 +170,16 @@ static inline void deliver(int g)
 
 void trap_sig(int g)
 {
+	if (sigtab[g] & 1) {
+		int dev = g == V4_SIGBUS ? 0 : g == V4_SIGINS ? 1 :
+		    g == V4_SIGTRC ? 2 : g == V4_SIGIOT ? 3 :
+		    g == V4_SIGEMT ? 5 : g == V4_SIGSEG ? 9 : -1;
+
+		if (dev >= 0) {
+			fC = 1;
+			R[0] = (uint16_t)(100 + dev);
+		}
+	}
 	deliver(g);
 	longjmp(trap_jb, 1);
 }

@@ -30,6 +30,8 @@ int  w_to_utf8(const wchar_t *w, char *out, size_t outn);
 int  gname_to_w(const char *s, size_t n, wchar_t *out, size_t outn);
 int  wname_to_g(const wchar_t *w, size_t n, char *out, size_t outn);
 
+void tty_save(void);
+extern int empty_is_cwd;
 int  gpath_abs(const char *in, char *out);
 int  gpath_map(const char *gabs, wchar_t *out);
 int  gpath_from_host(const wchar_t *h, char *out, size_t n);

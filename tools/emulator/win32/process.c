@@ -467,6 +467,10 @@ int do_wait(uint16_t *g, uint16_t *status)
 	CloseHandle(kids[i].h);
 	*g = kids[i].g;
 	*status = decode_exit(code);
+
+	if ((*status >= V4_SIGQIT && *status <= V4_SIGFPT) ||
+	    (*status >= V4_SIGBUS && *status < V4_NSIG))
+		*status |= 0200;
 	kids[i] = kids[--nkids];
 	return 0;
 }
@@ -605,6 +609,5 @@ int host_spawn_and_exit(const wchar_t *prog, char **av, int na)
 	}
 	WaitForSingleObject(pi.hProcess, INFINITE);
 	GetExitCodeProcess(pi.hProcess, &code);
-	tty_restore();
 	ExitProcess(code);
 }

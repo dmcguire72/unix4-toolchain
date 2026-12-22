@@ -260,7 +260,6 @@ static void deliver(int g)
 		sigtab[g] = 0;
 		SP -= 2; wrw(SP, old_ps);
 		SP -= 2; wrw(SP, old_pc);
-		fT = 0;
 		PC = h;
 		return;
 	}
@@ -269,6 +268,16 @@ static void deliver(int g)
 
 V4_NORETURN void trap_sig(int g)
 {
+	if (sigtab[g] & 1) {
+		int dev = g == V4_SIGBUS ? 0 : g == V4_SIGINS ? 1 :
+		    g == V4_SIGTRC ? 2 : g == V4_SIGIOT ? 3 :
+		    g == V4_SIGEMT ? 5 : g == V4_SIGSEG ? 9 : -1;
+
+		if (dev >= 0) {
+			fC = 1;
+			R[0] = (uint16_t)(100 + dev);
+		}
+	}
 	deliver(g);
 	longjmp(trap_jb, 1);
 }

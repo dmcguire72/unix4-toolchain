@@ -39,6 +39,39 @@ static void set_tzname(void)
 	}
 }
 
+static int extra_word(int spec)
+{
+	return (spec >> 3) >= 6 || spec == 027 || spec == 037;
+}
+
+static uint32_t code_sig(uint16_t at, int words)
+{
+	uint32_t h = 2166136261u;
+	int i = 0;
+
+	if (at + 2u * words > mem_brk) return 0;
+	while (i < words) {
+		uint16_t a = at + 2 * i;
+		uint16_t w = mem[a] | mem[(uint16_t)(a + 1)] << 8;
+		int top = w >> 12, op = w & 0077700, len = 1;
+
+		h = (h ^ w) * 16777619u;
+		if ((top & 7) >= 1 && (top & 7) <= 6)
+			len += extra_word((w >> 6) & 077) + extra_word(w & 077);
+		else if ((w & 0177000) == 0004000 || (top == 7 && (w >> 9) != 077) ||
+		    (!(top & 7) && op >= 0005000 && op <= 0006700) ||
+		    (w & 0177700) == 0000100 || (w & 0177700) == 0000300)
+			len += extra_word(w & 077);
+		i += len;
+	}
+	return h;
+}
+
+#define ASCTIME_WORDS 86
+#define ASCTIME_SIG   0xcc1e5bd3u
+#define GMTIME_WORDS  112
+#define GMTIME_SIG    0xb885898eu
+
 void hooks_load(void)
 {
 	uint16_t v;
@@ -48,10 +81,12 @@ void hooks_load(void)
 	if (!sym_lookup("ldivr", &v))
 		return;
 
-	if (sym_lookup("asctime", &a_asctime) && sym_lookup("cbuf", &a_cbuf))
+	if (sym_lookup("asctime", &a_asctime) && sym_lookup("cbuf", &a_cbuf) &&
+	    code_sig(a_asctime, ASCTIME_WORDS) == ASCTIME_SIG)
 		have_asc = 1;
 
-	if (sym_lookup("gmtime", &a_gmtime)) {
+	if (sym_lookup("gmtime", &a_gmtime) &&
+	    code_sig(a_gmtime, GMTIME_WORDS) == GMTIME_SIG) {
 		have_gm = 1;
 		a_xtime = find_xtime(a_gmtime, a_cbuf);
 	}
