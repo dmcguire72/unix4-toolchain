@@ -24,3 +24,4 @@ build-examples
 *.vsix
 /sys
 builde
+build.obj
