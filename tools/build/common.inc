@@ -6,7 +6,7 @@
 #define BLD TMP "/build"
 #define OBJ TMP "/obj"
 #define DEP TMP "/deps"
-#define V4RUN "tools/v4run"
+#define LAUNCHER "tools/emulauncher"
 
 static bool verbose = false;
 

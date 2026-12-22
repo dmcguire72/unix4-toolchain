@@ -6,7 +6,7 @@
 #define W_RUN BIN "/v4run.exe"
 #define W_STAMP W_OBJ "/build.cfg"
 #define W_CORE_RC EMU_WIN32 "/emu.rc"
-#define W_RUN_RC V4RUN "/launcher.rc"
+#define W_RUN_RC LAUNCHER "/launcher.rc"
 
 static const char *win_src[] = {
     EMU"/cpu.c",    EMU"/fpu.c",    EMU"/hooks.c",   EMU"/loader.c",

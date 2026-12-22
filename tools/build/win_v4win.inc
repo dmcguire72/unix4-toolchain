@@ -123,7 +123,7 @@ static bool build_v4win(const Toolchain *tc) {
     }
 
     const char *dis_src[] = { "tools/v4dis/v4dis.c" };
-    const char *run_src[] = { V4RUN "/win32.c" };
+    const char *run_src[] = { LAUNCHER "/win32.c" };
 
     if (!build_tool(tc, force, dis_src, 1, W_DIS, NULL, false, NULL, false))
         return false;
