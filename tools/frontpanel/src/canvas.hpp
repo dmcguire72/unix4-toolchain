@@ -27,6 +27,7 @@ public:
     void text(float x, float y, const std::string&, int tkSize, Color, Anchor = Anchor::Center, bool bold = true);
     Image loadImage(const std::string& path, int w, int h);
     Image loadImageScaled(const std::string& path, double divisor);
+    Image loadImageFit(const std::string& path, int size);
     void image(const Image&, float x, float y);
 
 private:

@@ -221,6 +221,12 @@ Image Canvas::loadImageScaled(const std::string& path, double div) {
     return resample(s, std::max(1, int(s->w / div)), std::max(1, int(s->h / div)));
 }
 
+Image Canvas::loadImageFit(const std::string& path, int size) {
+    SDL_Surface* s = loadPng(path);
+    const double k = double(size) / std::max(s->w, s->h);
+    return resample(s, std::max(1, int(std::lround(s->w * k))), std::max(1, int(std::lround(s->h * k))));
+}
+
 void Canvas::image(const Image& im, float x, float y) {
     SDL_FRect dst{std::round(x * s_), std::round(y * s_), std::round(im.w * s_), std::round(im.h * s_)};
     SDL_RenderTexture(r_, im.tex, nullptr, &dst);

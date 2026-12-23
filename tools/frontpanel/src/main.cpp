@@ -24,6 +24,7 @@ constexpr Color BEZEL_BG = hex(0xf1f3f2), BEZEL_SHADOW = hex(0xb6b6b4), BEZEL_HI
                 LED_OFF{23, 17, 17}, LED_RED{192, 9, 26}, LED_AMBER{252, 83, 53};
 
 constexpr int F5 = 5, F14 = 8, F20 = 12;
+constexpr int kKnobSize = 93;
 
 Color lerp(Color off, Color on, int level) {
     double t = std::pow(std::clamp(level / 255.0, 0.0, 1.0), 0.72);
@@ -59,7 +60,7 @@ struct App {
     std::deque<int> lockSteps;
     Uint64 nextLockStep = 0, nextProcCheck = 0;
     Uint64 releaseAt[16] = {};
-    Image lock[5], logo, lever[2][2], spacer;
+    Image lock[5], logo, lever[2][2], spacer, knobs[8];
     int grab = -1;
     float grabY = 0;
     bool keyHeld = false;
@@ -74,6 +75,9 @@ struct App {
         for (int red = 0; red < 2; ++red)
             for (int up = 0; up < 2; ++up) lever[red][up] = c.loadImage(dir + "lever/" + files[red][up], PW - 2, PH);
         spacer = c.loadImage(dir + "lever/lever_s.png", PW - 2, PH);
+        const int hours[8] = {7, 8, 9, 10, 11, 1, 3, 5};
+        for (int i = 0; i < 8; ++i)
+            knobs[i] = c.loadImageFit(dir + "knob/knob-" + std::to_string(hours[i]) + ".png", kKnobSize);
     }
 
     void led(float cx, float cy, Color bulb) {
@@ -210,29 +214,9 @@ struct App {
         for (int slot : {18, 25, 27}) paddle(slot, spacer);
     }
 
-    void knob(float cx, float cy, int pos, int total) {
-        float start = total > 4 ? 120.f : 130.f, step = (total > 4 ? 240.f : 110.f) / std::max(1, total - 1);
-        float ang = (start + pos * step) * SDL_PI_F / 180, ca = std::cos(ang), sa = std::sin(ang);
-        auto at = [&](float ox, float oy, float u, float v) {
-            return SDL_FPoint{ox + u * ca - v * sa, oy + u * sa + v * ca};
-        };
-        auto capsule = [&](float ox, float oy, float hl, float hw, float cr) {
-            Points p;
-            const float cu[] = {1, -1, -1, 1}, cv[] = {1, 1, -1, -1};
-            for (int k = 0; k < 4; ++k)
-                for (int i = 0; i <= 16; ++i) {
-                    float a = (k * 90 + 90.f * i / 16) * SDL_PI_F / 180;
-                    p.push_back(at(ox, oy, cu[k] * (hl - cr) + std::cos(a) * cr, cv[k] * (hw - cr) + std::sin(a) * cr));
-                }
-            return p;
-        };
-        c.oval(cx - 22, cy - 20, cx + 26, cy + 28, hex(0x141313));
-        c.fill(capsule(cx + 1.5f, cy + 2.5f, 21.5f, 7.5f, 5), hex(0x080707));
-        c.fill(capsule(cx, cy, 22, 9, 5.5f), hex(0x484042));
-        c.fill(capsule(cx, cy, 21, 8, 4.5f), hex(0x323637));
-        c.fill({at(cx, cy, -1.5f, -1.5f), at(cx, cy, 23, -1.5f), at(cx, cy, 23, 1.5f), at(cx, cy, -1.5f, 1.5f)},
-               hex(0xfffbff));
-        c.oval(cx - 3, cy - 3, cx + 3, cy + 3, hex(0xfffbff));
+    void knob(float cx, float cy, int pos) {
+        const Image& im = knobs[pos];
+        c.image(im, cx - im.w / 2.f, cy - im.h / 2.f);
     }
 
     void draw() {
@@ -240,8 +224,8 @@ struct App {
         faceplate();
         pills();
         paddles();
-        knob(935, 146, int(ctl.aknob), 8);
-        knob(935, 232, int(ctl.dknob), 4);
+        knob(935, 146, int(ctl.aknob));
+        knob(935, 232, int(ctl.dknob));
     }
 
     void send(Command cmd, uint32_t v) {
