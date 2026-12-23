@@ -385,6 +385,83 @@ The emulator contains a standalone PDP-11/45 Emulator, supporting the base instr
   %
   ```
 
+### System Console (front panel)
+
+The system console is emulated as well:
+
+![UI Image](/assets/screens/ui.png)
+
+#### Building V4PANEL
+
+```bash
+cmake -S tools/frontpanel -B scbuild [-DCMAKE_BUILD_TYPE=Release]
+cmake --build scbuild
+```
+
+#### Usage
+
+- Windows
+  - Term 1
+
+    ```powershell
+    $env:V4PANEL="v4panel.bin"
+    $env:V4WIN_SLOW=1 # Optional, emulates realistic timing
+    .\bin\v4run <program>
+    ```
+
+  - Term 2
+
+    ```batch
+    .\scbuild\bin\pdp11-panel.exe v4panel.bin
+    ```
+
+- Linux
+  - Term 1
+
+    ```bash
+    V4PANEL=/tmp/v4panel.bin ./bin/v4linux --slow --host -r /var/run/v4/ <program>
+    ```
+
+  - Term 2
+
+    ```bash
+    ./scbuild/pdp11-panel
+    ```
+
+- Network
+
+  - Term 1
+
+    Same as above
+
+  - Term 2 (Server)
+    - Windows
+
+      ```powershell
+      > .\scbuild\bin\pdp11-paneld.exe [PANEL_FILE] [--listen HOST:PORT]
+      serving C:\Users\You\AppData\Local\Temp\v4panel.bin on 127.0.0.1:1145
+      ```
+
+    - Linux
+
+      ```bash
+      $ ./scbuild/pdp11-paneld [PANEL_FILE] [--listen HOST:PORT]
+      serving /tmp/v4panel.bin on 127.0.0.1:1145
+      ```
+
+  - Term 3 (Client)
+    - Windows
+
+      ```powershell
+      .\scbuild\bin\pdp11-panel.exe --connect 127.0.0.1:1145
+      ```
+
+    - Linux
+
+      ```bash
+      ./scbuild/pdp11-panel --connect 127.0.0.1:1145
+      ```
+
 ## G. Disassembler
 
 ### A. v4dis
