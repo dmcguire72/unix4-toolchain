@@ -98,14 +98,13 @@ show_switches()
 usage(prog)
 char *prog;
 {
-	printf("usage: %s [-1..-7] [--<section>-only]\n", prog);
+	printf("usage: %s [-1..-6] [--<section>-only]\n", prog);
 	printf("  -1, --bounce-only    data lamps: bouncing light\n");
 	printf("  -2, --counter-only   data lamps: binary counter\n");
 	printf("  -3, --address-only   address lamps: walking address bits\n");
 	printf("  -4, --kernel-only    kernel lamp: forking\n");
-	printf("  -5, --sleep-only     run lamp off: sleeping 3 seconds\n");
-	printf("  -6, --error-only     address error lamp\n");
-	printf("  -7, --switches-only  switch register in binary\n");
+	printf("  -5, --error-only     address error lamp\n");
+	printf("  -6, --switches-only  switch register in binary\n");
 }
 
 part1()
