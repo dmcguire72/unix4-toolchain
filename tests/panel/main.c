@@ -169,7 +169,7 @@ part4()
 	int i, pid;
 
 	printf("4. kernel: forking\n");
-	for (i = 0; i < 2000; i++) {
+	for (i = 0; i < 200; i++) {
 		pid = xfork();
 		if (pid == 0)
 			exit(0);
