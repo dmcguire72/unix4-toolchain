@@ -12,7 +12,9 @@
 
 static void run_program(void)
 {
+    panel_start();
     setjmp(trap_jb);
+    panel_mode = PANEL_USER;
     run_cpu();
 }
 
@@ -23,6 +25,7 @@ int main(int argc, char **argv)
     static char abs_root[PATH_MAX];
     char initial_prog[PATH_MAX * 2];
 
+    panel_init();
     init_fdtab();
     signals_init();
     syscalls_init();

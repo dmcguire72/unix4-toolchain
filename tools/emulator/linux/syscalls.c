@@ -24,6 +24,7 @@
 #include <sys/times.h>
 #include <sys/syscall.h>
 #include <sys/mman.h>
+#include <linux/memfd.h>
 
 static int hx_saved[V4_NOFILE], hx_src[V4_NOFILE];
 
@@ -950,6 +951,7 @@ static void do_sys(int n, uint16_t *a)
 	case V4_NULLSYS:
 		return;
 	case V4_EXIT:
+		throttle_flush();
 		exit(R[0] & 0377);
 	case V4_FORK: {
 		if (nkids >= MAXKIDS) { seterr(V4_EAGAIN); PC += 2; return; }
@@ -966,6 +968,7 @@ static void do_sys(int n, uint16_t *a)
 			my_gpid = child;
 			nkids = 0;
 			R[0] = par_gpid;
+			panel_after_fork();
 		} else {
 			uint16_t child = new_gpid(r, 1);
 
@@ -1453,7 +1456,7 @@ static void do_sys(int n, uint16_t *a)
 		return;
 	}
 	case V4_GETSWIT:
-		R[0] = 0;
+		R[0] = panel_switches();
 		return;
 	case V4_DUP:
 		fd = R[0];
@@ -1586,7 +1589,7 @@ void v4sys(int n)
 	uint16_t a[4] = {0, 0, 0, 0};
 	uint16_t r0in = R[0], r1in = R[1];
 	char pre[1024] = "", hn[640] = "";
-	int i, deferred, traced = trace & TR_SYS;
+    int i, deferred = 0, traced = trace & TR_SYS;
 
 	if (n == 0) {
 		uint16_t t = rdw(PC), ap;
@@ -1616,7 +1619,10 @@ void v4sys(int n)
 	}
 	empty_is_cwd = n == V4_OPEN || n == V4_STAT || n == V4_CHDIR ||
 	    n == V4_CHMOD || n == V4_CHOWN;
+	panel_mode = n == V4_READ || n == V4_WRITE || n == V4_OPEN ||
+	    n == V4_WAIT || n == V4_SLEEP ? PANEL_IDLE : PANEL_KERNEL;
 	do_sys(n, a);
+	panel_mode = PANEL_USER;
 	jail_release();
 	if (traced) {
 		fdnote(n);

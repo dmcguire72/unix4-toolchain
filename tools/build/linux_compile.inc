@@ -11,7 +11,8 @@ static const char *emulator_src[] = {
     EMU_LINUX"/jail.c",
     EMU"/state.c",   EMU"/memory.c",   EMU"/loader.c",
     EMU"/fpu.c",     EMU"/cpu.c",      EMU"/trace.c",
-    EMU"/symbols.c", EMU"/hooks.c"
+    EMU"/symbols.c", EMU"/hooks.c",
+    EMU"/panel.c",   EMU"/throttle.c"
 };
 
 static const char *pass0_src[]  = { C_SRC"/cc0.c", C_SRC"/cc0t.c", C_SRC"/ccrt.c" };

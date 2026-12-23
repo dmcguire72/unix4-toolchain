@@ -17,7 +17,9 @@ static void restore_console(void)
 
 static void run_program(void)
 {
+	panel_start();
 	setjmp(trap_jb);
+	panel_mode = PANEL_USER;
 	run_cpu();
 }
 
@@ -36,13 +38,14 @@ static void usage(const char *argv0)
 
 	fprintf(stderr,
 		"usage: %s [-r ROOT] [--chdir CHDIR] [--here] [--host] [--uid N]\n"
-		"          [-x] [-s] [-t] [-F] [-f] [-b] [-T] [-o FILE] PROGRAM CMDLINE...\n"
+		"          [--slow] [-x] [-s] [-t] [-F] [-f] [-b] [-T] [-o FILE] PROGRAM CMDLINE...\n"
 		"  -r ROOT             directory that is the guest's / (default: %%V4WIN_ROOT%%, or sys\\ next to the exe)\n"
 		"  --chdir CHDIR       start in guest dir d (a /guest/path or a Windows path)\n"
 		"  --here              start in the current Windows directory, seen as /host/<drive>/...\n"
 		"  --host              let the guest run Windows programs and reach drives as /host\n"
 		"                         (default: isolated to the root)\n"
 		"  --uid UID           guest user id (default: 0 if elevated, else 1)\n"
+        "  --slow              run at roughly PDP-11/45 speed\n"
         "  -s                  trace guest system calls (somewhat like strace)\n"
         "  -t                  trace CPU instructions\n"
         "  -F                  trace FP instructions\n"
@@ -53,7 +56,8 @@ static void usage(const char *argv0)
 		"with --host, drives appear as /host/c, /host/d, for instance C:\\Users\\%s is /host/c/Users/%s\n"
 		"environment:\n" 
 		"  V4WIN_TRACE_{CPU,SYS,FPU,FUNC,STACK,ALL}=1\n"
-		"  V4WIN_TRACE_FILE=path\n",
+		"  V4WIN_TRACE_FILE=path\n"
+		"  V4WIN_SLOW=1\n",
 		argv0, folder_name, folder_name);
 }
 
@@ -108,6 +112,7 @@ int main(void)
 	int have_root = 0, load_res;
 
 	if (!wargv) return 2;
+	panel_init();
 	argv = calloc(wargc + 1, sizeof *argv);
 	for (i = 0; i < wargc; i++) argv[i] = to_utf8(wargv[i]);
 
@@ -118,6 +123,7 @@ int main(void)
 			fprintf(stderr, "v4win: bad fork state\n");
 			return 99;
 		}
+		slow_mode = envflag("V4WIN_SLOW");
 		run_program();
 		return 0;
 	}
@@ -129,6 +135,7 @@ int main(void)
 	if (envflag("V4WIN_TRACE_STACK")) crash_trace = 1;
 	if (envflag("V4WIN_TRACE_ALL")) { trace |= TR_ALL; crash_trace = 1; }
 	if (envflag("V4WIN_STOP_AT_EXEC")) stop_at_exec = 1;
+	if (envflag("V4WIN_SLOW")) slow_mode = 1;
 	{
 		const char *tf = getenv("V4WIN_TRACE_FILE");
 
@@ -148,6 +155,7 @@ int main(void)
 		} else if (!strcmp(o, "--here"))                  { here = 1; ai++; }
 		else if   (!strcmp(o, "--host"))                  { host_enabled = 1; ai++; }
 		else if   (!strcmp(o, "--uid") && ai + 1 < wargc) { opt_uid = atoi(argv[ai + 1]); ai += 2; }
+		else if   (!strcmp(o, "--slow"))                  { slow_mode = 1; _putenv_s("V4WIN_SLOW", "1"); SetEnvironmentVariableA("V4WIN_SLOW", "1"); ai++; }
 		else if   (!strcmp(o, "-x"))                      { stop_at_exec = 1; ai++; }
 		else if   (!strcmp(o, "-t"))                      { trace |= TR_CPU; ai++; }
 		else if   (!strcmp(o, "-s"))                      { trace |= TR_SYS; ai++; }

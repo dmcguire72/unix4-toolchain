@@ -41,6 +41,10 @@ int parse_args(int argc, char **argv, int *arg_index,
     if (env && !strcmp(env, "1"))
         stop_at_exec = 1;
 
+    env = getenv("V4LINUX_SLOW");
+    if (env && !strcmp(env, "1"))
+        slow_mode = 1;
+
     env = getenv("V4LINUX_TRACE_FILE");
     if (env && *env)
         trace_open(env);
@@ -55,6 +59,10 @@ int parse_args(int argc, char **argv, int *arg_index,
             ai += 2;
         } else if (!strcmp(argv[ai], "--host")) {
             host_enabled = 1;
+            ai++;
+        } else if (!strcmp(argv[ai], "--slow")) {
+            slow_mode = 1;
+            setenv("V4LINUX_SLOW", "1", 1);
             ai++;
         } else if (!strcmp(argv[ai], "-x")) {
             stop_at_exec = 1;
@@ -90,12 +98,13 @@ int parse_args(int argc, char **argv, int *arg_index,
 
     if (ai >= argc) {
         fprintf(stderr,
-                "usage: %s [-r ROOT] [--chdir CHDIR] [--host] [-x] [-s] [-t] [-F] [-f] [-b] [-T] [-o FILE]\n"
+                "usage: %s [-r ROOT] [--chdir CHDIR] [--host] [--slow] [-x] [-s] [-t] [-F] [-f] [-b] [-T] [-o FILE]\n"
                 "              PROGRAM CMDLINE...\n"
                 "  -r ROOT             guest root (/) directory\n"
                 "  --chdir CHDIR       start in guest dir CHDIR\n"
                 "  --host              let the guest run host programs and reach host files\n"
                 "                         (default: isolated to ROOT)\n"
+                "  --slow              run at roughly PDP-11/45 speed\n"
                 "  -s                  trace guest system calls (somewhat like strace)\n"
                 "  -t                  trace CPU instructions\n"
                 "  -F                  trace FP instructions\n"
@@ -105,7 +114,8 @@ int parse_args(int argc, char **argv, int *arg_index,
                 "  -o                  write trace to FILE\n"
                 "environment:\n"
                 "  V4LINUX_TRACE_{CPU,SYS,FPU,FUNC,STACK,ALL}=1\n"
-                "  V4LINUX_TRACE_FILE=path\n",
+                "  V4LINUX_TRACE_FILE=path\n"
+                "  V4LINUX_SLOW=1\n",
                 argv[0]);
         return 2;
     }

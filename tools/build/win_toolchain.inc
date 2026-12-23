@@ -10,7 +10,8 @@
 
 static const char *win_src[] = {
     EMU"/cpu.c",    EMU"/fpu.c",    EMU"/hooks.c",   EMU"/loader.c",
-    EMU"/memory.c", EMU"/state.c",  EMU"/symbols.c", EMU"/trace.c",
+    EMU"/memory.c", EMU"/panel.c",   EMU"/state.c",  EMU"/symbols.c", EMU"/trace.c",
+    EMU"/throttle.c",
     EMU_WIN32"/host.c",    EMU_WIN32"/image.c",   EMU_WIN32"/filesystem.c",
     EMU_WIN32"/main.c",    EMU_WIN32"/path.c",    EMU_WIN32"/process.c",
     EMU_WIN32"/signals.c", EMU_WIN32"/syscalls.c", EMU_WIN32"/dump.c"

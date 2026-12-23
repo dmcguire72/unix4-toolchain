@@ -390,6 +390,7 @@ static void do_sys(int n, uint16_t *a)
 	case V4_NULLSYS:
 		return;
 	case V4_EXIT:
+		throttle_flush();
 		v4_exit(R[0] & 0377);
 	case V4_FORK:
 		r = do_fork();
@@ -763,7 +764,7 @@ static void do_sys(int n, uint16_t *a)
 		if (r) seterr(r);
 		return;
 	case V4_GETSWIT:
-		R[0] = 0;
+		R[0] = panel_switches();
 		return;
 	case V4_DUP:
 		if (R[0] >= V4_NOFILE || !gfd[R[0]]) { seterr(V4_EBADF); return; }
@@ -925,7 +926,10 @@ void v4sys(int n)
 	}
 	empty_is_cwd = n == V4_OPEN || n == V4_STAT || n == V4_CHDIR ||
 	    n == V4_CHMOD || n == V4_CHOWN;
+	panel_mode = n == V4_READ || n == V4_WRITE || n == V4_OPEN ||
+	    n == V4_WAIT || n == V4_SLEEP ? PANEL_IDLE : PANEL_KERNEL;
 	do_sys(n, a);
+	panel_mode = PANEL_USER;
 	if (traced) {
 		fdnote(n);
 		trace_sys_line(n, a, r0in, r1in, pre, hn, deferred);

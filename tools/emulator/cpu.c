@@ -671,7 +671,7 @@ FORCE_INLINE void step_one(void)
 {
 	int tbit = 0;
 
-	if (UNLIKELY(sig_pending || prof_scale || trace || fT)) {
+	if (UNLIKELY(sig_pending || prof_scale || trace || fT || slow_mode)) {
 		if (sig_pending) check_signals();
 		if (prof_scale && ++prof_tick >= PROF_TICK_RATE) {
 			prof_tick = 0;
@@ -679,6 +679,10 @@ FORCE_INLINE void step_one(void)
 		}
 		if (trace & TR_CPU)
 			trace_cpu();
+		if (slow_mode) {
+			inst_pc = PC;
+			throttle_inst(rdw(PC));
+		}
 		tbit = fT;
 	}
 
@@ -830,7 +834,7 @@ void run_cpu(void)
 	dispatch = dispatch_tbl;
 
 #define NEXT() do {                                                 \
-	if (UNLIKELY(sig_pending || prof_scale || trace || fT))         \
+	if (UNLIKELY(sig_pending || prof_scale || trace || fT || slow_mode)) \
 		goto L_SLOW;                                                \
 	inst_pc = PC;                                                   \
 	ir = rdw(PC);                                                   \
@@ -848,12 +852,14 @@ L_SLOW:
 	}
 	if (trace & TR_CPU)
 		trace_cpu();
+	inst_pc = PC;
+	ir = rdw(PC);
+	if (slow_mode)
+		throttle_inst(ir);
 	if (UNLIKELY(fT)) {
 		exec_inst_once();
 		trap_sig(V4_SIGTRC);
 	}
-	inst_pc = PC;
-	ir = rdw(PC);
 	PC += 2;
 	goto *dispatch[ir >> 6];
 

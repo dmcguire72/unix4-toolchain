@@ -180,7 +180,11 @@ void trap_sig(int g)
 			R[0] = (uint16_t)(100 + dev);
 		}
 	}
+	if (g == V4_SIGBUS || g == V4_SIGSEG)
+		panel_addr_error();
+	panel_mode = PANEL_KERNEL;
 	deliver(g);
+	panel_mode = PANEL_USER;
 	longjmp(trap_jb, 1);
 }
 

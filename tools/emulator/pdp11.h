@@ -234,6 +234,19 @@ static inline void storeb_sext(uint16_t v)
 }
 
 #pragma endregion
+#pragma region PANEL
+
+enum { PANEL_USER, PANEL_KERNEL, PANEL_IDLE };
+
+extern volatile int panel_mode;
+
+void panel_init(void);
+void panel_start(void);
+void panel_after_fork(void);
+void panel_addr_error(void);
+uint16_t panel_switches(void);
+
+#pragma endregion
 #pragma region EXECUTION
 
 void step(void);
@@ -241,6 +254,13 @@ void run_cpu(void);
 
 void fstep(uint16_t ir);
 void fp_reset(void);
+
+#pragma endregion
+#pragma region THROTTLE
+
+extern int slow_mode;
+void throttle_inst(uint16_t ir);
+void throttle_flush(void);
 
 #pragma endregion
 #pragma region KERNEL

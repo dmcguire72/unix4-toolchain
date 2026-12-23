@@ -1,5 +1,5 @@
 int main(int argc, char **argv) {
-    GO_REBUILD_URSELF(argc, argv);
+    rebuild_self(argc, argv);
     shift(argv, argc);
 
     const char *v = getenv("V");
