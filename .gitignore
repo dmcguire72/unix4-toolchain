@@ -25,3 +25,7 @@ build-examples
 /sys
 builde
 build.obj
+v4panel.bin
+*.o
+/panelbuild
+/panelbuildl
