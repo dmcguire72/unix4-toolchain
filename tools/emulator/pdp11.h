@@ -243,6 +243,7 @@ extern volatile int panel_mode;
 void panel_init(void);
 void panel_start(void);
 void panel_after_fork(void);
+void panel_block(void);
 void panel_addr_error(void);
 uint16_t panel_switches(void);
 

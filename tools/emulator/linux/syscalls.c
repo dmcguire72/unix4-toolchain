@@ -1621,6 +1621,7 @@ void v4sys(int n)
 	    n == V4_CHMOD || n == V4_CHOWN;
 	panel_mode = n == V4_READ || n == V4_WRITE || n == V4_OPEN ||
 	    n == V4_WAIT || n == V4_SLEEP ? PANEL_IDLE : PANEL_KERNEL;
+	if (panel_mode == PANEL_IDLE) panel_block();
 	do_sys(n, a);
 	panel_mode = PANEL_USER;
 	jail_release();

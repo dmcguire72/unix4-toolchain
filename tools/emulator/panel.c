@@ -41,6 +41,7 @@ struct slot {
 struct priv {
 	uint32_t last_pub, err_at, err_set;
 	struct slot slot[NSLOTS];
+	uint32_t order;
 };
 
 typedef char priv_fits[O_PRIV + sizeof(struct priv) <= V4P_FILE_SIZE ? 1 : -1];
@@ -120,6 +121,11 @@ static uint16_t display_word(void)
 	return (uint16_t)(mem[a] | mem[a + 1] << 8);
 }
 
+static void mark_run(void)
+{
+	V4P_STORE(&me->last_run, ADD(&pv->order, 1) + 1);
+}
+
 static void sample(uint32_t now)
 {
 	int mode = panel_mode, i;
@@ -131,7 +137,7 @@ static void sample(uint32_t now)
 	me->snap = d;
 	ADD(&me->total, 1);
 	if (mode == PANEL_IDLE) return;
-	me->last_run = now;
+	mark_run();
 	if (mode == PANEL_KERNEL) {
 		ADD(&me->kernel, 1);
 	} else {
@@ -353,6 +359,13 @@ void panel_after_fork(void)
 	running = 0;
 	me = NULL;
 	panel_start();
+}
+
+void panel_block(void)
+{
+	if (!me || me->pid != my_pid()) return;
+	me->snap = display_word();
+	mark_run();
 }
 
 void panel_addr_error(void)

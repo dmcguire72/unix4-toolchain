@@ -182,7 +182,7 @@ static inline int v4p_init(uint8_t *b)
 	int tries;
 
 	memcpy(&m0, V4P_MAGIC, sizeof m0);
-	memcpy(&m1, V4P_MAGIC + 4, sizeof m1);
+	memcpy(&m1, &V4P_MAGIC[4], sizeof m1);
 
 	for (tries = 0; tries < 10000; tries++) {
 		uint32_t cur = V4P_LOAD(v4p_u32(b, 0));
