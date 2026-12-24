@@ -85,7 +85,7 @@ struct App {
         for (int red = 0; red < 2; ++red)
             for (int up = 0; up < 2; ++up) lever[red][up] = c.loadImage(dir + "lever/" + files[red][up], PW - 2, PH);
         spacer = c.loadImage(dir + "lever/lever_s.png", PW - 2, PH);
-        const int hours[8] = {7, 8, 9, 10, 11, 1, 3, 5};
+        const int hours[8] = {7, 8, 9, 10, 11, 1, 2, 3};
         for (int i = 0; i < 8; ++i)
             knobs[i] = c.loadImageFit(dir + "knob/knob-" + std::to_string(hours[i]) + ".png", kKnobSize);
     }
