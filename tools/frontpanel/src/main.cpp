@@ -20,23 +20,19 @@ constexpr int W = 1016, H = 486, PW = 30, X0 = 56, PY = 390, PH = 66;
 constexpr Color BEZEL_BG = hex(0xf1f3f2), BEZEL_SHADOW = hex(0xb6b6b4), BEZEL_HI = hex(0xedeaeb),
                 FACE_BG = hex(0x241F1F), SECTION = hex(0x1C1D1A), WHITE = hex(0xdbe2dd),
                 RED_BAR = hex(0xc6415c), PLUM_BAR = hex(0x97586e), RED_PILL = hex(0xe03d58),
-                PLUM_PILL = hex(0x98576a), BULB_IDLE = hex(0x301614), BULB_EDGE = hex(0x0c0808),
-                LED_OFF{23, 17, 17}, LED_RED{192, 9, 26}, LED_AMBER{252, 83, 53};
+                PLUM_PILL = hex(0x98576a);
 
 constexpr int F5 = 5, F14 = 8, F20 = 12;
-constexpr int kKnobSize = 93;
+constexpr int kKnobSize = 93-, kLedSize = 22, kStatusLedSize = 20, kSelectorLedSize = 14;
 
-Color lerp(Color off, Color on, int level) {
-    double t = std::pow(std::clamp(level / 255.0, 0.0, 1.0), 0.72);
-    auto mix = [t](int a, int b) { return Uint8(a + (b - a) * t); };
-    return {mix(off.r, on.r), mix(off.g, on.g), mix(off.b, on.b)};
-}
+enum LedColor { LedRed, LedAmber, LedOrange, kLedColors };
+enum LedState { LedOff, LedLo, LedFull, kLedStates };
+using Led = std::array<Image, kLedStates>;
 
-struct Status { const char* label; int lamp; Color color; };
+struct Status { const char* label; int lamp; LedColor color; };
 const Status STATUS[] = {
-    {"ADRS ERR", 48, {222, 25, 31}}, {"RUN", 49, {248, 51, 49}},  {"PAUSE", 50, {252, 76, 48}},
-    {"MASTER", 51, {217, 27, 39}},   {"USER", 52, {222, 24, 23}}, {"SUPER", 53, {222, 24, 23}},
-    {"KERNEL", 54, {222, 24, 23}},   {"DATA", 55, {222, 24, 23}}};
+    {"ADRS ERR", 48, LedRed}, {"RUN", 49, LedOrange}, {"PAUSE", 50, LedOrange}, {"MASTER", 51, LedRed},
+    {"USER", 52, LedRed},     {"SUPER", 53, LedRed},  {"KERNEL", 54, LedRed},   {"DATA", 55, LedRed}};
 
 enum class Kind { Switch, Key, Toggle };
 struct RightPaddle { int slot; bool red; Kind kind; int id; };
@@ -61,13 +57,27 @@ struct App {
     Uint64 nextLockStep = 0, nextProcCheck = 0;
     Uint64 releaseAt[16] = {};
     Image lock[5], logo, lever[2][2], spacer, knobs[8];
+    Led addressLed, dataLed, statusLeds[kLedColors], selectorLed;
     int grab = -1;
     float grabY = 0;
     bool keyHeld = false;
     int knobGrab = -1;
     bool knobDragged = false;
 
+    Led loadLed(const std::string& dir, LedColor color, int size) {
+        const char* names[kLedColors] = {"red", "amber", "orange"};
+        const char* suffixes[kLedStates] = {"_off", "_lo", ""};
+        Led led;
+        for (int i = 0; i < kLedStates; ++i)
+            led[i] = c.loadImageFit(dir + "led/led_" + names[color] + suffixes[i] + ".png", size);
+        return led;
+    }
+
     void loadAssets(const std::string& dir) {
+        addressLed = loadLed(dir, LedRed, kLedSize);
+        dataLed = loadLed(dir, LedAmber, kLedSize);
+        for (int i = 0; i < kLedColors; ++i) statusLeds[i] = loadLed(dir, LedColor(i), kStatusLedSize);
+        selectorLed = loadLed(dir, LedAmber, kSelectorLedSize);
         const char* keys[5] = {"lock.png", "lock_key.png", "lock_2-3-key.png", "lock-on_key.png", "lock-on.png"};
         for (int i = 0; i < 5; ++i) lock[i] = c.loadImageScaled(dir + "lock/" + keys[i], 3);
         logo = c.loadImageScaled(dir + "pdp11_45_text.png", 3.6);
@@ -80,18 +90,16 @@ struct App {
             knobs[i] = c.loadImageFit(dir + "knob/knob-" + std::to_string(hours[i]) + ".png", kKnobSize);
     }
 
-    void led(float cx, float cy, Color bulb) {
-        c.oval(cx - 5.5f, cy - 5.5f, cx + 5.5f, cy + 5.5f, BULB_EDGE);
-        c.oval(cx - 4.5f, cy - 4.5f, cx + 4.5f, cy + 4.5f, bulb);
-    }
-    void bigLed(float cx, float cy, float haloR, int level, Color color) {
-        Color halo = level > 24 ? lerp({18, 14, 15}, color, int((level - 24) * 0.45)) : SECTION;
-        c.oval(cx - haloR, cy - haloR, cx + haloR, cy + haloR, lit ? halo : SECTION);
-        led(cx, cy, lit ? lerp(LED_OFF, color, level) : BULB_IDLE);
+    void led(float cx, float cy, const Led& im, int lamp) {
+        const int level = lit ? lamps[lamp] : 0;
+        const float t = 2 * std::pow(std::clamp(level / 255.f, 0.f, 1.f), 0.72f);
+        const int base = t > 1 ? LedLo : LedOff;
+        auto put = [&](const Image& i, float alpha) { c.image(i, cx - i.w / 2.f, cy - i.h / 2.f, alpha); };
+        put(im[base], 1);
+        if (const float alpha = t - base; alpha > 0) put(im[base + 1], alpha);
     }
     void selector(float x, float y, const char* name, int lamp) {
-        c.oval(x - 10.5f, y - 3.5f, x - 3.5f, y + 3.5f, BULB_EDGE);
-        c.oval(x - 9.5f, y - 2.5f, x - 4.5f, y + 2.5f, lit ? lerp(LED_OFF, LED_AMBER, lamps[lamp]) : BULB_IDLE);
+        led(x - 7, y, selectorLed, lamp);
         c.text(x, y, name, F5, WHITE, Anchor::W);
     }
 
@@ -128,7 +136,7 @@ struct App {
         }
         c.cornerRect(X0 + 15 * PW, 124, ax2, 134, 6, TR, PLUM_BAR);
         c.text(ax2 - 8, 129, "ADDRESS", F5, WHITE, Anchor::E);
-        for (int i = 0; i < 18; ++i) bigLed(X0 + i * PW + PW / 2, 151, 11, lamps[17 - i], LED_RED);
+        for (int i = 0; i < 18; ++i) led(X0 + i * PW + PW / 2, 151, addressLed, 17 - i);
 
         const int segments[] = {1, 3, 3, 3, 3};
         float x = dx1;
@@ -141,7 +149,7 @@ struct App {
         }
         c.cornerRect(x, 206, ax2, 216, 6, TR, PLUM_BAR);
         for (int i = 0; i < 16; ++i)
-            bigLed(X0 + (i + 2) * PW + PW / 2, 233, 11, lamps[18 + 15 - i], LED_AMBER);
+            led(X0 + (i + 2) * PW + PW / 2, 233, dataLed, 18 + 15 - i);
 
         const float nx = X0 + 10 * PW;
         c.fill({{nx - 5, 216}, {nx + 5, 216}, {nx, 224}}, PLUM_BAR);
@@ -162,7 +170,7 @@ struct App {
         for (int i = 0; i < 8; ++i) {
             float sx = 684 + i * 38;
             c.text(sx, 290, STATUS[i].label, F5, WHITE);
-            bigLed(sx, 309, 10, lamps[STATUS[i].lamp], STATUS[i].color);
+            led(sx, 309, statusLeds[STATUS[i].color], STATUS[i].lamp);
         }
     }
 

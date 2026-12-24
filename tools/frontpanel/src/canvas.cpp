@@ -227,7 +227,8 @@ Image Canvas::loadImageFit(const std::string& path, int size) {
     return resample(s, std::max(1, int(std::lround(s->w * k))), std::max(1, int(std::lround(s->h * k))));
 }
 
-void Canvas::image(const Image& im, float x, float y) {
+void Canvas::image(const Image& im, float x, float y, float alpha) {
     SDL_FRect dst{std::round(x * s_), std::round(y * s_), std::round(im.w * s_), std::round(im.h * s_)};
+    SDL_SetTextureAlphaModFloat(im.tex, alpha);
     SDL_RenderTexture(r_, im.tex, nullptr, &dst);
 }

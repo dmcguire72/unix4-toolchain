@@ -28,7 +28,7 @@ public:
     Image loadImage(const std::string& path, int w, int h);
     Image loadImageScaled(const std::string& path, double divisor);
     Image loadImageFit(const std::string& path, int size);
-    void image(const Image&, float x, float y);
+    void image(const Image&, float x, float y, float alpha = 1);
 
 private:
     Image resample(SDL_Surface*, int w, int h);
