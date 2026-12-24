@@ -1,10 +1,6 @@
 .globl _addr, _ult, _delay, _nap
-.globl _getswit, _buserr, _xsleep
-.globl _xfork, _xwait, _xkill, _xread, _xwrite
-.globl _setbrk, _putspot, _callat
-.globl _emthit, _catch_emt, _clear_emt, _kill_parent
-
-rti = 2
+.globl _buserr, _tfork, _ppid
+.globl _putspot, _callat
 
 _addr:
 	mov	2(sp),r0
@@ -31,22 +27,13 @@ _nap:
 	sob	r0,.
 	rts	pc
 
-_getswit:
-	sys	38.
-	rts	pc
-
 _buserr:
 	sys	48.; 10.; 1f
 	tst	*$1
 1:	add	$4,sp
 	rts	pc
 
-_xsleep:
-	mov	2(sp),r0
-	sys	35.
-	rts	pc
-
-_xfork:
+_tfork:
 	sys	2.
 	br	1f
 	bec	2f
@@ -56,82 +43,8 @@ _xfork:
 	clr	r0
 	rts	pc
 
-_onemt:
-	mov	$1,_emthit
-	rti
-
-_catch_emt:
-	clr	_emthit
-	sys	48.; 7.; _onemt
-	rts	pc
-
-_clear_emt:
-	sys	48.; 7.; 0
-	rts	pc
-
-_kill_parent:
-	mov	_ppid,r0
-	sys	37.; 7.
-	rts	pc
-
 .data
-_emthit: 0
 _ppid:	0
-.text
-
-_xwait:
-	sys	7.
-	bec	1f
-	mov	$-1,r0
-1:	rts	pc
-
-_xkill:
-	mov	2(sp),r0
-	mov	4(sp),0f
-	sys	0; 9f
-	bec	1f
-	mov	$-1,r0
-	rts	pc
-1:	clr	r0
-	rts	pc
-.data
-9:	sys	37.; 0: 0
-.text
-
-_xread:
-	mov	2(sp),r0
-	mov	4(sp),0f
-	mov	6(sp),0f+2
-	sys	0; 9f
-	bec	1f
-	mov	$-1,r0
-1:	rts	pc
-.data
-9:	sys	3.; 0: 0; 0
-.text
-
-_xwrite:
-	mov	2(sp),r0
-	mov	4(sp),0f
-	mov	6(sp),0f+2
-	sys	0; 9f
-	bec	1f
-	mov	$-1,r0
-1:	rts	pc
-.data
-9:	sys	4.; 0: 0; 0
-.text
-
-_setbrk:
-	mov	2(sp),0f
-	sys	0; 9f
-	bec	1f
-	mov	$-1,r0
-	rts	pc
-1:	clr	r0
-	rts	pc
-.data
-9:	sys	17.; 0: 0
 .text
 
 spot:

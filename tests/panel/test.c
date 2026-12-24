@@ -1,5 +1,10 @@
 extern int end;
-extern int emthit;
+extern int ppid;
+int emthit 0;
+onemt()
+{
+    emthit = 1;
+}
 
 int disp[1] { 0 };
 int spots_ready 0;
@@ -62,37 +67,37 @@ show_switches()
 	if (!any)
 		printf(" none");
 	printf("\n");
-	if (getswit() == sw)
+	if (getcsw() == sw)
 		return;
 	printf("flip switches into place to start\n");
-	catch_emt();
-	pid = xfork();
+	emthit = 0; signal(7, onemt);
+	pid = tfork();
 	if (pid == 0) {
 		for (;;) {
-			n = xread(0, &ch, 1);
+			n = read(0, &ch, 1);
 			if (n <= 0 || ch == '\n')
 				break;
 		}
-		kill_parent();
+		kill(ppid, 7);
 		exit(0);
 	}
 	if (pid == -1) {
 		for (;;) {
-			n = xread(0, &ch, 1);
+			n = read(0, &ch, 1);
 			if (n <= 0 || ch == '\n')
 				break;
 		}
-		clear_emt();
+		signal(7, 0);
 		return;
 	}
 	while (!emthit) {
-		if (getswit() == sw)
+		if (getcsw() == sw)
 			break;
 		nap();
 	}
-	clear_emt();
-	xkill(pid, 9);
-	xwait();
+	signal(7, 0);
+	kill(pid, 9);
+	wait();
 }
 
 usage(prog)
@@ -144,7 +149,7 @@ part3()
 	printf("3. addr: walking\n");
 	lo = addr(&end);
 	if (!spots_ready) {
-		if (setbrk(0100020) < 0) {
+		if (brk(0100020) < 0) {
 			printf("lights: sbrk failed\n");
 			return;
 		}
@@ -170,11 +175,11 @@ part4()
 
 	printf("4. kernel: forking\n");
 	for (i = 0; i < 200; i++) {
-		pid = xfork();
+		pid = fork();
 		if (pid == 0)
 			exit(0);
 		if (pid != -1)
-			xwait();
+			wait();
 		disp[0] = ~disp[0];
 	}
 }
@@ -197,17 +202,17 @@ part6()
 	char ch, buf[17];
 
 	printf("6. switches in binary (press Enter to restart)\n");
-	pid = xfork();
+	pid = fork();
 	if (pid == 0) {
-		cur = getswit();
+		cur = getcsw();
 		for (;;) {
 			disp[0] = cur;
 			fmtbin16(cur, buf);
 			buf[16] = '\n';
-			xwrite(1, buf, 17);
+			write(1, buf, 17);
 			for (;;) {
 				nap();
-				sw = getswit();
+				sw = getcsw();
 				if (sw != cur) {
 					cur = sw;
 					break;
@@ -216,13 +221,13 @@ part6()
 		}
 	}
 	for (;;) {
-		n = xread(0, &ch, 1);
+		n = read(0, &ch, 1);
 		if (n <= 0 || ch == '\n')
 			break;
 	}
 	if (pid != -1) {
-		xkill(pid, 9);
-		xwait();
+		kill(pid, 9);
+		wait();
 	}
 }
 
@@ -274,7 +279,7 @@ char *argv[];
 		mask = 0177;
 
 	show_switches();
-    xsleep(3);
+    sleep(3);
 
 	for (;;) {
 		if (mask & 1)
