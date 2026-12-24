@@ -23,7 +23,7 @@ constexpr Color BEZEL_BG = hex(0xf1f3f2), BEZEL_SHADOW = hex(0xb6b6b4), BEZEL_HI
                 PLUM_PILL = hex(0x98576a);
 
 constexpr int F5 = 5, F14 = 8, F20 = 12;
-constexpr int kKnobSize = 93-, kLedSize = 22, kStatusLedSize = 20, kSelectorLedSize = 14;
+constexpr int kKnobSize = 93, kLedSize = 22, kStatusLedSize = 20, kSelectorLedSize = 14;
 
 enum LedColor { LedRed, LedAmber, LedOrange, kLedColors };
 enum LedState { LedOff, LedLo, LedFull, kLedStates };
